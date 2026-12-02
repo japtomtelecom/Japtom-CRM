@@ -4,6 +4,8 @@ import { useState } from 'react';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import { supabase } from '@/lib/supabaseClient';
+import { useServicioBloqueado } from '@/lib/useServicioBloqueado';
+import { PuntoServicio } from '@/components/EstadoServicio';
 import { useAuth } from '@/lib/useAuth';
 import { generarTicketFalla } from '@/lib/generarTicket';
 
@@ -78,6 +80,7 @@ function SelectorFechaHora({ label, fecha, hora, minuto, onCambiarFecha, onCambi
 
 export default function TicketsPage() {
   const { user } = useAuth();
+  const { bloqueados } = useServicioBloqueado();
   const [ciudadFiltro, setCiudadFiltro] = useState('todas');
   const [busqueda, setBusqueda] = useState('');
   const [resultados, setResultados] = useState([]);
@@ -103,7 +106,7 @@ export default function TicketsPage() {
     }
     let query = supabase
       .from('clientes')
-      .select('id, codigo, nombre, telefono, direccion, plan, ciudad')
+      .select('id, codigo, nombre, telefono, direccion, plan, ciudad, activo, estado_retiro')
       .ilike('nombre', `%${q}%`)
       .limit(10);
     // Si hay una ciudad elegida (no "todas"), se restringe la búsqueda a esa
@@ -205,6 +208,7 @@ export default function TicketsPage() {
                   }}
                   className="block w-full text-left px-3 py-2 text-sm hover:bg-brand-50"
                 >
+                  <PuntoServicio activo={c.activo} retirado={c.estado_retiro === 'retirado'} bloqueado={bloqueados.has(c.id)} />
                   {c.nombre}{' '}
                   <span className="text-brand-400 font-mono text-xs">
                     ({c.codigo} · {c.ciudad || 'El Alto'})

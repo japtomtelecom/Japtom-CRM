@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import AppShell from '@/components/AppShell';
 import { supabase } from '@/lib/supabaseClient';
 import { usePerfil } from '@/lib/usePerfil';
+import { useServicioBloqueado } from '@/lib/useServicioBloqueado';
+import EstadoServicio, { PuntoServicio } from '@/components/EstadoServicio';
 import { useSucursalActiva } from '@/lib/useSucursalActiva';
 import { formatBs } from '@/lib/utils';
 
@@ -17,6 +19,7 @@ const TIPOS = [
 
 export default function TrabajosAdicionalesPage() {
   const { isAdmin } = usePerfil();
+  const { bloqueados, marcar: marcarBloqueado } = useServicioBloqueado();
   const { sucursalActiva, esFija } = useSucursalActiva();
 
   const [trabajos, setTrabajos] = useState([]);
@@ -51,7 +54,7 @@ export default function TrabajosAdicionalesPage() {
     setLoading(true);
     let query = supabase
       .from('trabajos_adicionales')
-      .select('*, clientes(nombre, codigo)')
+      .select('*, clientes(id, nombre, codigo, activo, estado_retiro)')
       .order('fecha', { ascending: false });
 
     if (ciudadFiltro !== 'todas') query = query.eq('ciudad', ciudadFiltro);
@@ -80,7 +83,7 @@ export default function TrabajosAdicionalesPage() {
     }
     let query = supabase
       .from('clientes')
-      .select('id, codigo, nombre, ciudad')
+      .select('id, codigo, nombre, ciudad, activo, estado_retiro')
       .ilike('nombre', `%${q}%`)
       .limit(8);
     if (sucursalActiva && sucursalActiva !== 'Todas') query = query.eq('ciudad', sucursalActiva);
@@ -245,6 +248,7 @@ export default function TrabajosAdicionalesPage() {
                       }}
                       className="block w-full text-left px-3 py-2 text-sm hover:bg-brand-50"
                     >
+                      <PuntoServicio activo={c.activo} retirado={c.estado_retiro === 'retirado'} bloqueado={bloqueados.has(c.id)} />
                       {c.nombre} <span className="text-brand-400 font-mono text-xs">({c.codigo})</span>
                     </button>
                   ))}
@@ -436,7 +440,24 @@ export default function TrabajosAdicionalesPage() {
                       ) : (
                         <>
                           <td className="py-2">{new Date(t.fecha + 'T00:00:00').toLocaleDateString('es-BO')}</td>
-                          <td className="py-2">{nombreMostrar}</td>
+                          <td className="py-2">
+                            {nombreMostrar}
+                            {t.clientes?.id && (
+                              <>
+                                {' '}
+                                <EstadoServicio
+                                  id={t.clientes.id}
+                                  nombre={t.clientes.nombre}
+                                  codigo={t.clientes.codigo}
+                                  activo={t.clientes.activo}
+                                  retirado={t.clientes.estado_retiro === 'retirado'}
+                                  bloqueado={bloqueados.has(t.clientes.id)}
+                                  esAdmin={isAdmin}
+                                  onCambio={marcarBloqueado}
+                                />
+                              </>
+                            )}
+                          </td>
                           <td className="py-2 text-brand-400 text-xs">{t.tipo}</td>
                           <td className="py-2">{formatBs(t.monto)}</td>
                           <td className="py-2 text-brand-400">{formatBs(t.costo_materiales || 0)}</td>

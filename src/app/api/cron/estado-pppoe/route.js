@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import { RouterOSAPI } from 'node-routeros';
 import { configMikrotik } from '@/lib/mikrotikConfig';
 import { SUCURSALES } from '@/lib/sucursales';
+import { sincronizarBloqueosCiudad } from '@/lib/sincronizarBloqueos';
 
 // Revisa periódicamente el estado PPPoE de TODOS los clientes activos (de
 // las dos sedes) y actualiza `estado_pppoe`, para que el "desde hace cuánto
@@ -92,6 +93,12 @@ export async function GET(request) {
     }
     try {
       resultados[ciudad] = await revisarCiudad(supabaseAdmin, ciudad, porCiudad[ciudad]);
+      // De paso, deja la columna "Servicio" del CRM igual a lo que hay en el router.
+      try {
+        await sincronizarBloqueosCiudad(supabaseAdmin, ciudad);
+      } catch (e) {
+        console.error('No se pudieron sincronizar los bloqueos de', ciudad, e.message);
+      }
     } catch (e) {
       resultados[ciudad] = { error: e.message };
     }

@@ -7,6 +7,8 @@ import AppShell from '@/components/AppShell';
 import GraficoTrafico from '@/components/GraficoTrafico';
 import { supabase } from '@/lib/supabaseClient';
 import { usaOltVsol } from '@/lib/sucursales';
+import { useServicioBloqueado } from '@/lib/useServicioBloqueado';
+import EstadoServicio from '@/components/EstadoServicio';
 import { llamarApiAdmin } from '@/lib/llamarApiAdmin';
 import { usePerfil } from '@/lib/usePerfil';
 import { useAuth } from '@/lib/useAuth';
@@ -1758,6 +1760,7 @@ export default function FichaClientePage() {
   const { isAdmin } = usePerfil();
   const { user } = useAuth();
   const codigo = params.codigo;
+  const { bloqueados, recargar: recargarBloqueos, marcar: marcarBloqueado } = useServicioBloqueado();
 
   const [cliente, setCliente] = useState(null);
   const [pagos, setPagos] = useState([]);
@@ -1781,6 +1784,12 @@ export default function FichaClientePage() {
       .select('*')
       .then(({ data }) => setPlanes(data || []));
   }, []);
+
+  // Si se bloquea / reactiva desde los botones de abajo, la ficha se recarga
+  // y con ella la etiqueta de servicio.
+  useEffect(() => {
+    recargarBloqueos();
+  }, [cliente, recargarBloqueos]);
 
   // Solo los planes de la misma ciudad que tiene el formulario en este
   // momento — así no se puede elegir por error un plan de la otra sede
@@ -1922,6 +1931,16 @@ export default function FichaClientePage() {
           <div className="flex items-baseline gap-3 flex-wrap mt-1">
             <h1 className="font-display text-2xl font-bold text-brand-800">{cliente.nombre}</h1>
             <p className="text-brand-500 text-2xl font-bold font-mono">{cliente.codigo}</p>
+            <EstadoServicio
+              id={cliente.id}
+              nombre={cliente.nombre}
+              codigo={cliente.codigo}
+              activo={cliente.activo}
+              retirado={cliente.estado_retiro === 'retirado'}
+              bloqueado={bloqueados.has(cliente.id)}
+              esAdmin={isAdmin}
+              onCambio={marcarBloqueado}
+            />
           </div>
         </div>
         <div className="flex gap-2 flex-wrap">

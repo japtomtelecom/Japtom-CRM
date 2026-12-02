@@ -5,6 +5,8 @@ import { useSearchParams } from 'next/navigation';
 import AppShell from '@/components/AppShell';
 import { supabase } from '@/lib/supabaseClient';
 import { usePerfil } from '@/lib/usePerfil';
+import { useServicioBloqueado } from '@/lib/useServicioBloqueado';
+import EstadoServicio, { PuntoServicio } from '@/components/EstadoServicio';
 import { useSucursalActiva } from '@/lib/useSucursalActiva';
 import { formatBs, parsearFechaLocal, construirMensaje, linkWhatsApp } from '@/lib/utils';
 
@@ -24,6 +26,7 @@ function mesesCubiertosPorTipo(tipo, mesesPersonalizado) {
 
 function PagosPageInner() {
   const { isAdmin } = usePerfil();
+  const { bloqueados, marcar: marcarBloqueado } = useServicioBloqueado();
   const { sucursalActiva } = useSucursalActiva();
   const searchParams = useSearchParams();
   const [pagos, setPagos] = useState([]);
@@ -50,7 +53,7 @@ function PagosPageInner() {
     let query = supabase
       .from('pagos')
       .select(
-        'id, fecha_pago, monto, tipo_pago, mes_corresponde, meses_cubiertos, cliente_id, con_factura, clientes!inner(codigo, nombre, telefono, activo, plan, precio, dia_pago, ciudad)',
+        'id, fecha_pago, monto, tipo_pago, mes_corresponde, meses_cubiertos, cliente_id, con_factura, clientes!inner(codigo, nombre, telefono, activo, estado_retiro, plan, precio, dia_pago, ciudad)',
         { count: 'exact' }
       )
       .order('created_at', { ascending: false })
@@ -115,7 +118,7 @@ function PagosPageInner() {
 
     supabase
       .from('v_clientes_estado')
-      .select('id, codigo, nombre, precio, telefono, activo, estado, plan, dia_pago, factura')
+      .select('id, codigo, nombre, precio, telefono, activo, estado, estado_retiro, plan, dia_pago, factura')
       .eq('id', clienteId)
       .single()
       .then(({ data }) => {
@@ -181,7 +184,7 @@ function PagosPageInner() {
     }
     let query = supabase
       .from('v_clientes_estado')
-      .select('id, codigo, nombre, precio, telefono, activo, estado, plan, dia_pago, factura')
+      .select('id, codigo, nombre, precio, telefono, activo, estado, estado_retiro, plan, dia_pago, factura')
       .ilike('nombre', `%${q}%`)
       .limit(8);
 
@@ -329,13 +332,26 @@ function PagosPageInner() {
                       }}
                       className="block w-full text-left px-3 py-2 text-sm hover:bg-brand-50"
                     >
+                      <PuntoServicio activo={c.activo} retirado={c.estado_retiro === 'retirado'} bloqueado={bloqueados.has(c.id)} />
                       {c.nombre} <span className="text-brand-400 font-mono text-xs">({c.codigo})</span>
                     </button>
                   ))}
                 </div>
               )}
               {seleccionado && (
-                <div className="text-xs text-brand-500 mt-1">Cliente: {seleccionado.codigo}</div>
+                <div className="text-xs text-brand-500 mt-1 flex items-center gap-2 flex-wrap">
+                  <span>Cliente: {seleccionado.codigo}</span>
+                  <EstadoServicio
+                    id={seleccionado.id}
+                    nombre={seleccionado.nombre}
+                    codigo={seleccionado.codigo}
+                    activo={seleccionado.activo}
+                    retirado={seleccionado.estado_retiro === 'retirado'}
+                    bloqueado={bloqueados.has(seleccionado.id)}
+                    esAdmin={isAdmin}
+                    onCambio={marcarBloqueado}
+                  />
+                </div>
               )}
             </div>
 
@@ -524,7 +540,17 @@ function PagosPageInner() {
                         <td className="py-2">{parsearFechaLocal(p.fecha_pago).toLocaleDateString('es-BO')}</td>
                         <td className="py-2">
                           {p.clientes?.nombre}{' '}
-                          <span className="text-brand-400 font-mono text-xs">({p.clientes?.codigo})</span>
+                          <span className="text-brand-400 font-mono text-xs">({p.clientes?.codigo})</span>{' '}
+                          <EstadoServicio
+                            id={p.cliente_id}
+                            nombre={p.clientes?.nombre}
+                            codigo={p.clientes?.codigo}
+                            activo={p.clientes?.activo}
+                            retirado={p.clientes?.estado_retiro === 'retirado'}
+                            bloqueado={bloqueados.has(p.cliente_id)}
+                            esAdmin={isAdmin}
+                            onCambio={marcarBloqueado}
+                          />
                         </td>
                         <td className="py-2">{formatBs(p.monto)}</td>
                         <td className="py-2 text-brand-400 text-xs">

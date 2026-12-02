@@ -5,6 +5,9 @@ import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import { supabase } from '@/lib/supabaseClient';
 import { useAuth } from '@/lib/useAuth';
+import { usePerfil } from '@/lib/usePerfil';
+import { useServicioBloqueado } from '@/lib/useServicioBloqueado';
+import EstadoServicio from '@/components/EstadoServicio';
 import { generarBoletaFallaMasiva } from '@/lib/generarTicket';
 
 // --- Helpers de fecha/hora (siempre en hora de Bolivia, UTC-4 fijo) ----
@@ -313,6 +316,8 @@ function ModalEditarFechasMasiva({ ticket, onGuardar, onClose }) {
 }
 
 export default function FallasPage() {
+  const { isAdmin } = usePerfil();
+  const { bloqueados, marcar: marcarBloqueado } = useServicioBloqueado();
   const { user } = useAuth();
   const [tickets, setTickets] = useState([]);
   const [cargando, setCargando] = useState(true);
@@ -331,7 +336,7 @@ export default function FallasPage() {
     setError('');
     const { data, error: err } = await supabase
       .from('tickets_falla')
-      .select('*, clientes(codigo, nombre)')
+      .select('*, clientes(id, codigo, nombre, activo, estado_retiro)')
       .order('creado_en', { ascending: false });
     if (err) setError('No se pudo cargar el historial de fallas: ' + err.message);
     setTickets(data || []);
@@ -497,6 +502,16 @@ export default function FallasPage() {
                       <Link href={`/clientes/${t.clientes.codigo}`} className="hover:underline">
                         {t.clientes.nombre} ({t.clientes.codigo})
                       </Link>{' '}
+                      <EstadoServicio
+                        id={t.clientes.id}
+                        nombre={t.clientes.nombre}
+                        codigo={t.clientes.codigo}
+                        activo={t.clientes.activo}
+                        retirado={t.clientes.estado_retiro === 'retirado'}
+                        bloqueado={bloqueados.has(t.clientes.id)}
+                        esAdmin={isAdmin}
+                        onCambio={marcarBloqueado}
+                      />{' '}
                       · {t.ciudad}
                     </p>
                   ) : (

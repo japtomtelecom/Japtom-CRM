@@ -7,6 +7,10 @@ import { supabase } from '@/lib/supabaseClient';
 import { useSucursalActiva } from '@/lib/useSucursalActiva';
 import { formatBs, linkWhatsApp, construirMensaje, construirMensajeCorte, construirMensajeRecordatorio } from '@/lib/utils';
 import { exportarExcel } from '@/lib/exportExcel';
+import { usePerfil } from '@/lib/usePerfil';
+import { useServicioBloqueado } from '@/lib/useServicioBloqueado';
+import { llamarApiAdmin } from '@/lib/llamarApiAdmin';
+import EstadoServicio from '@/components/EstadoServicio';
 
 const STATUS_STYLE = {
   pagado: { bg: '#E1F5EE', text: '#085041', label: 'Pagado' },
@@ -120,6 +124,9 @@ export default function ClientesPage() {
   const [clienteMeses, setClienteMeses] = useState(null);
   const [msg, setMsg] = useState('');
   const [seleccionMasivo, setSeleccionMasivo] = useState(new Set());
+  const { isAdmin } = usePerfil();
+  const { bloqueados, recargar: recargarBloqueos, marcar: marcarBloqueado } = useServicioBloqueado();
+  const [sincronizando, setSincronizando] = useState(false);
 
   useEffect(() => {
     if (sucursalActiva) setCiudadFiltro(sucursalActiva === 'Todas' ? 'todas' : sucursalActiva);
@@ -142,6 +149,23 @@ export default function ClientesPage() {
   useEffect(() => {
     load();
   }, []);
+
+  // Lee de los routers quién está bloqueado y actualiza la columna "Servicio".
+  async function sincronizarBloqueos() {
+    setSincronizando(true);
+    setMsg('');
+    try {
+      const json = await llamarApiAdmin('/api/mikrotik/sincronizar-bloqueos', {
+        ciudad: ciudadFiltro !== 'todas' ? ciudadFiltro : 'todas',
+      });
+      await recargarBloqueos();
+      setMsg(json.mensaje);
+    } catch (e) {
+      setMsg('No se pudo sincronizar: ' + e.message);
+    } finally {
+      setSincronizando(false);
+    }
+  }
 
   async function marcarMensajeEnviado(clienteId) {
     await supabase
@@ -264,6 +288,7 @@ export default function ClientesPage() {
       lista = lista.filter((c) => c.estado_retiro !== 'retirado');
       if (filtro === 'activos') lista = lista.filter((c) => c.activo);
       if (filtro === 'inactivos') lista = lista.filter((c) => !c.activo);
+      if (filtro === 'bloqueados') lista = lista.filter((c) => c.activo && bloqueados.has(c.id));
       if (filtro === 'vencidos') lista = lista.filter((c) => c.activo && c.estado === 'Vencido');
       if (filtro === 'por_vencer') lista = lista.filter((c) => c.activo && c.estado === 'Por vencer');
       if (filtro === 'al_dia') lista = lista.filter((c) => c.activo && c.estado === 'Al día');
@@ -280,7 +305,7 @@ export default function ClientesPage() {
       );
     }
     return lista;
-  }, [clientes, busqueda, filtro, ciudadFiltro, diaPagoFiltro]);
+  }, [clientes, busqueda, filtro, ciudadFiltro, diaPagoFiltro, bloqueados]);
 
   return (
     <AppShell>
@@ -289,7 +314,17 @@ export default function ClientesPage() {
           <h1 className="font-display text-2xl font-bold text-brand-800">Clientes</h1>
           <p className="text-brand-500 text-sm">{clientes.length} clientes registrados</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 flex-wrap">
+          {isAdmin && (
+            <button
+              onClick={sincronizarBloqueos}
+              disabled={sincronizando}
+              className="btn-secondary"
+              title="Lee de los routers quién tiene el servicio bloqueado y actualiza la columna Servicio"
+            >
+              {sincronizando ? 'Sincronizando…' : '🔄 Sincronizar bloqueos'}
+            </button>
+          )}
           <button onClick={() => exportarExcel()} className="btn-secondary">
             ⬇️ Excel
           </button>
@@ -322,6 +357,7 @@ export default function ClientesPage() {
           <option value="todos">Todos</option>
           <option value="activos">Activos</option>
           <option value="inactivos">Inactivos</option>
+          <option value="bloqueados">🔒 Bloqueados</option>
           <option value="al_dia">Al día</option>
           <option value="por_vencer">Por vencer</option>
           <option value="vencidos">Vencidos</option>
@@ -397,6 +433,7 @@ export default function ClientesPage() {
               <th className="p-3">Plan</th>
               <th className="p-3">Precio</th>
               <th className="p-3">Día de pago</th>
+              <th className="p-3" title="Estado del servicio: activo, bloqueado o inactivo">Servicio</th>
               <th className="p-3">Estado</th>
               <th className="p-3" title="Instalación física + contrato firmado + primer pago">Instalación</th>
               <th className="p-3" title="¿Ya se le envió mensaje de WhatsApp?">Mensaje</th>
@@ -406,14 +443,14 @@ export default function ClientesPage() {
           <tbody>
             {loading && (
               <tr>
-                <td colSpan={10} className="p-4 text-brand-400">
+                <td colSpan={11} className="p-4 text-brand-400">
                   Cargando…
                 </td>
               </tr>
             )}
             {!loading && filtrados.length === 0 && (
               <tr>
-                <td colSpan={10} className="p-4 text-brand-400">
+                <td colSpan={11} className="p-4 text-brand-400">
                   No se encontraron clientes.
                 </td>
               </tr>
@@ -433,6 +470,18 @@ export default function ClientesPage() {
                   <td className="p-3">{c.plan || '—'}</td>
                   <td className="p-3">{formatBs(c.precio)}</td>
                   <td className="p-3">{c.dia_pago ?? '—'}</td>
+                  <td className="p-3">
+                    <EstadoServicio
+                      id={c.id}
+                      nombre={c.nombre}
+                      codigo={c.codigo}
+                      activo={c.activo}
+                      retirado={c.estado_retiro === 'retirado'}
+                      bloqueado={bloqueados.has(c.id)}
+                      esAdmin={isAdmin}
+                      onCambio={marcarBloqueado}
+                    />
+                  </td>
                   <td className="p-3">
                     <Badge cliente={c} />
                   </td>

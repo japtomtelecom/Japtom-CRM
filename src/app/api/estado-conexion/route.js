@@ -78,6 +78,12 @@ async function consultarPppoe(supabaseAdmin, cliente, clienteId) {
     const online = activos.length > 0;
     const desde = await actualizarHistorialPppoe(supabaseAdmin, clienteId, online);
 
+    // Ya se sabe si el usuario está bloqueado: se guarda en el CRM para
+    // las listas (columna `servicio_bloqueado`).
+    if (usuarioExiste) {
+      await supabaseAdmin.from('clientes').update({ servicio_bloqueado: bloqueado }).eq('id', clienteId);
+    }
+
     // Si está conectado, RouterOS ya sabe hace cuánto exactamente (campo
     // "uptime" de la sesión activa, ej. "3h25m10s") — es más preciso que
     // nuestro propio historial (que depende de cada cuánto se revisa), así

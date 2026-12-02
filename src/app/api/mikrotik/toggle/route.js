@@ -54,6 +54,12 @@ export async function POST(request) {
     }
 
     conn.close();
+
+    // Guarda el estado en el CRM (columna `servicio_bloqueado`) para mostrarlo
+    // en las listas sin consultar el router. Si falla, no se corta la
+    // respuesta: el router ya cambió.
+    await auth.supabaseAdmin.from('clientes').update({ servicio_bloqueado: !activar }).eq('id', clienteId);
+
     return Response.json({ ok: true, mensaje: activar ? 'Servicio reactivado.' : 'Servicio cortado.' });
   } catch (e) {
     if (conn) try { conn.close(); } catch {}
