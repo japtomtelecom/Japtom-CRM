@@ -20,6 +20,100 @@ export function calcularEstadoServicio({ activo, retirado, bloqueado }) {
   return bloqueado ? 'bloqueado' : 'activo';
 }
 
+// "hace 3h 12min" / "2d 4h" a partir de una fecha ISO.
+function formatearDuracion(desdeIso) {
+  if (!desdeIso) return null;
+  const ms = Date.now() - new Date(desdeIso).getTime();
+  if (ms < 60000) return 'menos de 1 min';
+  const minutos = Math.floor(ms / 60000);
+  if (minutos < 60) return `${minutos} min`;
+  const horas = Math.floor(minutos / 60);
+  if (horas < 24) return `${horas}h ${minutos % 60}min`;
+  return `${Math.floor(horas / 24)}d ${horas % 24}h`;
+}
+
+const COLOR_NIVEL = { bueno: '#085041', marginal: '#8a6d00', critico: '#791F1F', alto: '#8a6d00', desconocido: '#666' };
+
+// Mismo aviso grande que el botón "Ver estado de conexión" de la ficha.
+function calcularAviso(estado) {
+  const p = estado?.pppoe;
+  if (!p || p.error) return null;
+  if (p.usuarioExiste === false) {
+    return { fondo: '#FFF4D6', borde: '#E0A800', texto: '#7A4F01', titulo: '🟡 USUARIO PPPoE NO ENCONTRADO', detalle: 'No existe en el MikroTik. Revisa que esté bien escrito o crea el usuario.' };
+  }
+  if (p.bloqueado) {
+    return { fondo: '#FCEBEB', borde: '#D64545', texto: '#791F1F', titulo: '🔴 SERVICIO BLOQUEADO', detalle: 'Se cortó el acceso a Internet de este cliente.' };
+  }
+  if (p.online) {
+    return { fondo: '#E3F5EA', borde: '#2E9E5B', texto: '#0F5132', titulo: '🟢 SERVICIO ACTIVO', detalle: 'Conectado y navegando con normalidad.' };
+  }
+  let pista = 'El servicio está habilitado pero el cliente no tiene conexión ahora.';
+  if (estado.olt && !estado.olt.error && estado.olt.encontrado !== false) {
+    pista = estado.olt.online
+      ? 'La ONU está en línea pero el PPPoE no se conecta: revisa el router o el usuario y contraseña del cliente.'
+      : 'La ONU está desconectada: probablemente sin luz o con la fibra cortada.';
+  }
+  return { fondo: '#FFF4D6', borde: '#E0A800', texto: '#7A4F01', titulo: '🟡 ACTIVO · SIN CONEXIÓN', detalle: pista };
+}
+
+function ResumenConexion({ estado }) {
+  const aviso = calcularAviso(estado);
+  const p = estado.pppoe;
+  const o = estado.olt;
+  return (
+    <div className="space-y-2 mb-3 text-sm">
+      {aviso && (
+        <div style={{ padding: '12px 10px', borderRadius: 10, textAlign: 'center', background: aviso.fondo, border: `2px solid ${aviso.borde}`, color: aviso.texto }}>
+          <p style={{ margin: 0, fontSize: 17, fontWeight: 800 }}>{aviso.titulo}</p>
+          <p style={{ margin: '4px 0 0', fontSize: 13 }}>{aviso.detalle}</p>
+        </div>
+      )}
+
+      <div className="rounded-lg p-3" style={{ background: '#F5F7F6' }}>
+        <p className="text-xs text-brand-400 mb-1">PPPoE (MikroTik)</p>
+        {p?.error ? (
+          <p style={{ color: '#791F1F' }}>⚠️ {p.error}</p>
+        ) : (
+          <>
+            <p className="font-bold">
+              {p.online ? '🟢 Conectado' : '🔴 Desconectado'}
+              {!p.online && p.desde && <span className="font-normal text-brand-400"> · desde hace {formatearDuracion(p.desde)}</span>}
+            </p>
+            {p.online && p.conectadoDesde && (
+              <p className="text-xs text-brand-400 mt-1">
+                Desde {new Date(p.conectadoDesde).toLocaleString('es-BO', { dateStyle: 'short', timeStyle: 'short' })} (hace {formatearDuracion(p.conectadoDesde)})
+              </p>
+            )}
+            {p.online && p.ip && <p className="text-xs text-brand-400 mt-1">IP asignada: <span className="font-mono">{p.ip}</span></p>}
+          </>
+        )}
+      </div>
+
+      {o && (
+        <div className="rounded-lg p-3" style={{ background: '#F5F7F6' }}>
+          <p className="text-xs text-brand-400 mb-1">OLT</p>
+          {o.error ? (
+            <p style={{ color: '#791F1F' }}>⚠️ {o.error}</p>
+          ) : o.encontrado === false ? (
+            <p className="text-brand-400">No se encontró la ONU de este cliente en la OLT.</p>
+          ) : (
+            <>
+              <p className="font-bold">{o.online ? '🟢 ONU en línea' : '🔴 ONU desconectada'}</p>
+              {o.rxDbm !== null && o.rxDbm !== undefined && (
+                <p className="text-xs text-brand-500 mt-1">
+                  Rx <strong style={{ color: COLOR_NIVEL[o.nivelRx] || '#666' }}>{o.rxDbm} dBm</strong>
+                  {' · '}Tx <strong>{o.txDbm ?? '—'} dBm</strong>
+                  {' · '}<strong>{o.temperaturaC ?? '—'} °C</strong>
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const estiloPastilla = (e) => ({
   display: 'inline-flex',
   alignItems: 'center',
@@ -61,6 +155,9 @@ export default function EstadoServicio({ id, nombre, codigo, activo, retirado, b
   const [abierto, setAbierto] = useState(false);
   const [procesando, setProcesando] = useState(false);
   const [resultado, setResultado] = useState(null);
+  const [consultando, setConsultando] = useState(false);
+  const [conexion, setConexion] = useState(null);
+  const [errorConexion, setErrorConexion] = useState(null);
 
   if (!id) return null;
 
@@ -73,6 +170,7 @@ export default function EstadoServicio({ id, nombre, codigo, activo, retirado, b
     try {
       const json = await llamarApiAdmin('/api/mikrotik/toggle', { clienteId: id, activar });
       onCambio?.(id, !activar);
+      setConexion(null);
       setResultado({ ok: true, mensaje: json.mensaje });
     } catch (err) {
       setResultado({ ok: false, mensaje: err.message });
@@ -81,10 +179,30 @@ export default function EstadoServicio({ id, nombre, codigo, activo, retirado, b
     }
   }
 
+  // Consulta en vivo el PPPoE (MikroTik) y la ONU (OLT) de este cliente: es
+  // lo mismo que "Ver estado de conexión" de la ficha, sin salir de la lista.
+  async function consultarConexion() {
+    setConsultando(true);
+    setErrorConexion(null);
+    setConexion(null);
+    try {
+      const json = await llamarApiAdmin('/api/estado-conexion', { clienteId: id });
+      setConexion(json);
+      // La consulta ya sabe si el usuario está bloqueado: se actualiza la pastilla.
+      if (json.pppoe && !json.pppoe.error && json.pppoe.usuarioExiste) onCambio?.(id, !!json.pppoe.bloqueado);
+    } catch (err) {
+      setErrorConexion(err.message);
+    } finally {
+      setConsultando(false);
+    }
+  }
+
   function cerrar() {
-    if (procesando) return;
+    if (procesando || consultando) return;
     setAbierto(false);
     setResultado(null);
+    setConexion(null);
+    setErrorConexion(null);
   }
 
   return (
@@ -105,7 +223,7 @@ export default function EstadoServicio({ id, nombre, codigo, activo, retirado, b
           style={{ background: 'rgba(0,0,0,0.45)', textAlign: 'left', whiteSpace: 'normal' }}
           onClick={cerrar}
         >
-          <div className="card p-5 w-full max-w-sm" onClick={(ev) => ev.stopPropagation()}>
+          <div className="card p-5 w-full max-w-sm" style={{ maxHeight: '92vh', overflowY: 'auto' }} onClick={(ev) => ev.stopPropagation()}>
             <h2 className="font-display text-lg font-bold text-brand-800">{nombre}</h2>
             {codigo && <p className="font-mono text-xs text-brand-400 mb-3">{codigo}</p>}
 
@@ -122,6 +240,24 @@ export default function EstadoServicio({ id, nombre, codigo, activo, retirado, b
                 {resultado.mensaje}
               </p>
             )}
+
+            {esAdmin && clave !== 'inactivo' && !resultado?.ok && (
+              <div className="mb-3">
+                <button
+                  type="button"
+                  className="btn-secondary w-full"
+                  disabled={consultando || procesando}
+                  onClick={consultarConexion}
+                >
+                  {consultando ? 'Consultando… (puede tardar unos segundos)' : '🔌 Ver estado de conexión'}
+                </button>
+                {errorConexion && (
+                  <p className="text-sm mt-2" style={{ color: '#791F1F' }}>⚠️ {errorConexion}</p>
+                )}
+              </div>
+            )}
+
+            {conexion && !resultado?.ok && <ResumenConexion estado={conexion} />}
 
             {!resultado?.ok && (
               <div className="space-y-2">
@@ -175,7 +311,7 @@ export default function EstadoServicio({ id, nombre, codigo, activo, retirado, b
               </div>
             )}
 
-            <button type="button" className="btn-secondary w-full mt-3" onClick={cerrar} disabled={procesando}>
+            <button type="button" className="btn-secondary w-full mt-3" onClick={cerrar} disabled={procesando || consultando}>
               {resultado?.ok ? 'Aceptar' : 'Cerrar'}
             </button>
           </div>
