@@ -158,6 +158,7 @@ export default function EstadoServicio({ id, nombre, codigo, activo, retirado, b
   const [consultando, setConsultando] = useState(false);
   const [conexion, setConexion] = useState(null);
   const [errorConexion, setErrorConexion] = useState(null);
+  const [confirmar, setConfirmar] = useState(null); // null | 'bloquear' | 'reactivar'
 
   if (!id) return null;
 
@@ -171,8 +172,10 @@ export default function EstadoServicio({ id, nombre, codigo, activo, retirado, b
       const json = await llamarApiAdmin('/api/mikrotik/toggle', { clienteId: id, activar });
       onCambio?.(id, !activar);
       setConexion(null);
-      setResultado({ ok: true, mensaje: json.mensaje });
+      setConfirmar(null);
+      setResultado({ ok: true, accion: activar ? 'reactivar' : 'bloquear', mensaje: json.mensaje });
     } catch (err) {
+      setConfirmar(null);
       setResultado({ ok: false, mensaje: err.message });
     } finally {
       setProcesando(false);
@@ -203,6 +206,7 @@ export default function EstadoServicio({ id, nombre, codigo, activo, retirado, b
     setResultado(null);
     setConexion(null);
     setErrorConexion(null);
+    setConfirmar(null);
   }
 
   return (
@@ -231,17 +235,30 @@ export default function EstadoServicio({ id, nombre, codigo, activo, retirado, b
               Servicio: <span style={estiloPastilla(e)}>{e.icono} {e.etiqueta}</span>
             </p>
 
-            {resultado && (
-              <p
-                className="text-sm mb-3"
-                style={{ color: resultado.ok ? '#0F5132' : '#791F1F' }}
+            {resultado?.ok && (
+              <div
+                className="mb-3"
+                style={{ padding: '16px 12px', borderRadius: 10, textAlign: 'center', background: '#E3F5EA', border: '2px solid #2E9E5B', color: '#0F5132' }}
               >
-                {resultado.ok ? '✅ ' : '⚠️ '}
-                {resultado.mensaje}
+                <div style={{ fontSize: 40, lineHeight: 1 }}>✅</div>
+                <p style={{ margin: '6px 0 0', fontSize: 18, fontWeight: 800 }}>
+                  {resultado.accion === 'bloquear' ? 'Servicio bloqueado' : 'Servicio reactivado'}
+                </p>
+                <p style={{ margin: '4px 0 0', fontSize: 13 }}>
+                  {resultado.accion === 'bloquear'
+                    ? `${nombre} ya no tiene acceso a Internet.`
+                    : `${nombre} ya puede volver a conectarse.`}
+                </p>
+              </div>
+            )}
+
+            {resultado && !resultado.ok && (
+              <p className="text-sm mb-3" style={{ color: '#791F1F' }}>
+                ⚠️ {resultado.mensaje}
               </p>
             )}
 
-            {esAdmin && clave !== 'inactivo' && !resultado?.ok && (
+            {esAdmin && clave !== 'inactivo' && !resultado?.ok && !confirmar && (
               <div className="mb-3">
                 <button
                   type="button"
@@ -257,9 +274,39 @@ export default function EstadoServicio({ id, nombre, codigo, activo, retirado, b
               </div>
             )}
 
-            {conexion && !resultado?.ok && <ResumenConexion estado={conexion} />}
+            {conexion && !resultado?.ok && !confirmar && <ResumenConexion estado={conexion} />}
 
-            {!resultado?.ok && (
+            {confirmar && !resultado?.ok && (
+              <div
+                className="space-y-2"
+                style={{ padding: 12, borderRadius: 10, background: confirmar === 'bloquear' ? '#FFF4D6' : '#E3F5EA', border: `2px solid ${confirmar === 'bloquear' ? '#E0A800' : '#2E9E5B'}` }}
+              >
+                <p style={{ margin: 0, fontWeight: 800, fontSize: 15 }}>
+                  {confirmar === 'bloquear' ? '¿Bloquear el servicio?' : '¿Reactivar el servicio?'}
+                </p>
+                <p className="text-sm" style={{ margin: 0 }}>
+                  {confirmar === 'bloquear'
+                    ? `Se cortará el acceso a Internet de ${nombre} y se cerrará su sesión PPPoE.`
+                    : `${nombre} podrá volver a conectarse a Internet.`}
+                </p>
+                <button
+                  type="button"
+                  className="btn-primary w-full"
+                  style={confirmar === 'bloquear' ? { background: '#B7791F' } : undefined}
+                  disabled={procesando}
+                  onClick={() => ejecutar(confirmar === 'reactivar')}
+                >
+                  {procesando
+                    ? confirmar === 'bloquear' ? 'Bloqueando… (puede tardar unos segundos)' : 'Reactivando… (puede tardar unos segundos)'
+                    : confirmar === 'bloquear' ? 'Sí, bloquear ahora' : 'Sí, reactivar ahora'}
+                </button>
+                <button type="button" className="btn-secondary w-full" disabled={procesando} onClick={() => setConfirmar(null)}>
+                  No, volver
+                </button>
+              </div>
+            )}
+
+            {!resultado?.ok && !confirmar && (
               <div className="space-y-2">
                 {clave === 'inactivo' && (
                   <>
@@ -288,9 +335,9 @@ export default function EstadoServicio({ id, nombre, codigo, activo, retirado, b
                       className="btn-primary w-full"
                       style={{ background: '#B7791F' }}
                       disabled={procesando}
-                      onClick={() => ejecutar(false)}
+                      onClick={() => setConfirmar('bloquear')}
                     >
-                      {procesando ? 'Bloqueando… (puede tardar unos segundos)' : '🔒 Bloquear servicio'}
+                      🔒 Bloquear servicio
                     </button>
                   </>
                 )}
@@ -302,9 +349,9 @@ export default function EstadoServicio({ id, nombre, codigo, activo, retirado, b
                       type="button"
                       className="btn-primary w-full"
                       disabled={procesando}
-                      onClick={() => ejecutar(true)}
+                      onClick={() => setConfirmar('reactivar')}
                     >
-                      {procesando ? 'Reactivando… (puede tardar unos segundos)' : '🔓 Reactivar servicio'}
+                      🔓 Reactivar servicio
                     </button>
                   </>
                 )}
