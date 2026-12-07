@@ -17,6 +17,7 @@ const NAV = [
   { href: '/trabajos-adicionales', label: 'Trabajos adicionales', icon: '🛠️' },
   { href: '/tickets', label: 'Tickets', icon: '🎫' },
   { href: '/fallas', label: 'Fallas', icon: '🆘' },
+  { href: '/naps', label: 'NAPs', icon: '🔌' },
   { href: '/estadisticas', label: 'Estadísticas', icon: '📈' },
   { href: '/planes', label: 'Planes', icon: '📶' },
   { href: '/configuracion', label: 'Configuración', icon: '⚙️' },
