@@ -10,6 +10,8 @@ import { useSucursalActiva } from '@/lib/useSucursalActiva';
 import { useServicioBloqueado } from '@/lib/useServicioBloqueado';
 import { SUCURSALES } from '@/lib/sucursales';
 import { HILOS, hiloDe, puertosDe } from '@/lib/fibras';
+import { traerTodo } from '@/lib/supabasePaginado';
+import { formatearCoordenadas, parseCoordenadas } from '@/lib/ubicacion';
 
 const COLOR_CIUDAD = {
   'El Alto': { fondo: '#E6EEFB', texto: '#1F4E9C' },
@@ -275,11 +277,29 @@ function ModalNap({ nap, cantidadUsados, onCerrar, onGuardado, onEliminada }) {
   const [ubicacion, setUbicacion] = useState(nap.ubicacion || '');
   const [hiloEntrada, setHiloEntrada] = useState(nap.hilo_entrada || '');
   const [notas, setNotas] = useState(nap.notas || '');
+  const [coords, setCoords] = useState(nap.lat != null ? formatearCoordenadas(nap.lat, nap.lng) : '');
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState('');
 
+  function usarMiUbicacion() {
+    if (!navigator.geolocation) return setError('Este dispositivo no permite obtener la ubicación.');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setError('');
+        setCoords(formatearCoordenadas(pos.coords.latitude, pos.coords.longitude));
+      },
+      () => setError('No se pudo obtener la ubicación. Revisa el permiso del navegador.'),
+      { enableHighAccuracy: true, timeout: 15000 }
+    );
+  }
+
   async function guardar() {
     if (!nombre.trim()) return setError('La NAP necesita un nombre.');
+    let punto = null;
+    if (coords.trim()) {
+      punto = parseCoordenadas(coords);
+      if (!punto) return setError('No entendí las coordenadas. Usa el formato -16.5043, -68.1627 o pega un enlace de Google Maps.');
+    }
     setGuardando(true);
     setError('');
     const { error: e } = await supabase
@@ -289,6 +309,8 @@ function ModalNap({ nap, cantidadUsados, onCerrar, onGuardado, onEliminada }) {
         ubicacion: ubicacion.trim() || null,
         hilo_entrada: hiloEntrada ? Number(hiloEntrada) : null,
         notas: notas.trim() || null,
+        lat: punto ? punto.lat : null,
+        lng: punto ? punto.lng : null,
       })
       .eq('id', nap.id);
     setGuardando(false);
@@ -336,6 +358,13 @@ function ModalNap({ nap, cantidadUsados, onCerrar, onGuardado, onEliminada }) {
           </select>
         </div>
         <div>
+          <label className="label">Coordenadas (también se pueden marcar en 🗺️ Mapa)</label>
+          <input className="input" value={coords} onChange={(e) => setCoords(e.target.value)} placeholder="-16.5043, -68.1627 o un enlace de Google Maps" />
+          <button type="button" className="text-sm underline text-brand-500 mt-1" onClick={usarMiUbicacion}>
+            📍 Usar mi ubicación actual
+          </button>
+        </div>
+        <div>
           <label className="label">Notas</label>
           <textarea className="input" rows={2} value={notas} onChange={(e) => setNotas(e.target.value)} />
         </div>
@@ -375,6 +404,12 @@ export default function NapsPage() {
   const [modalPuerto, setModalPuerto] = useState(null); // { nap, puerto }
   const [modalNap, setModalNap] = useState(null);
 
+  // Enlace desde el mapa: /naps?q=NAP-01
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get('q');
+    if (q) setBusqueda(q);
+  }, []);
+
   useEffect(() => {
     if (!sucursalActiva) return;
     setCiudadFiltro(sucursalActiva === 'Todas' ? 'todas' : sucursalActiva);
@@ -396,10 +431,14 @@ export default function NapsPage() {
     const lista = (data || []).sort(ordenNatural);
     setNaps(lista);
     if (lista.length) {
-      const { data: p } = await supabase
-        .from('nap_puertos')
-        .select('*, clientes(id, codigo, nombre, activo, estado_retiro)')
-        .in('nap_id', lista.map((n) => n.id));
+      const { data: p } = await traerTodo(() => {
+        let qp = supabase
+          .from('nap_puertos')
+          .select('*, clientes(id, codigo, nombre, activo, estado_retiro), naps!inner(ciudad)')
+          .order('id');
+        if (ciudadFiltro !== 'todas') qp = qp.eq('naps.ciudad', ciudadFiltro);
+        return qp;
+      });
       setPuertos(p || []);
     } else {
       setPuertos([]);
@@ -594,6 +633,16 @@ export default function NapsPage() {
                     )}
                   </div>
                 </div>
+
+                <p className="text-xs mb-2">
+                  {nap.lat != null ? (
+                    <a href={`/mapa?nap=${nap.id}`} className="underline text-brand-600">🗺️ Ver en el mapa</a>
+                  ) : isAdmin ? (
+                    <a href={`/mapa?colocar=nap:${nap.id}`} className="underline text-brand-600">📍 Ubicar en el mapa</a>
+                  ) : (
+                    <span className="text-brand-400">Sin ubicación en el mapa</span>
+                  )}
+                </p>
 
                 {(nap.ubicacion || entrada || nap.notas) && (
                   <div className="text-xs text-brand-500 mb-3 space-y-1">

@@ -18,6 +18,7 @@ const NAV = [
   { href: '/tickets', label: 'Tickets', icon: '🎫' },
   { href: '/fallas', label: 'Fallas', icon: '🆘' },
   { href: '/naps', label: 'NAPs', icon: '🔌' },
+  { href: '/mapa', label: 'Mapa', icon: '🗺️' },
   { href: '/estadisticas', label: 'Estadísticas', icon: '📈' },
   { href: '/planes', label: 'Planes', icon: '📶' },
   { href: '/configuracion', label: 'Configuración', icon: '⚙️' },
