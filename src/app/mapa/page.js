@@ -1,7 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import AppShell from '@/components/AppShell';
 import { supabase } from '@/lib/supabaseClient';
 import { usePerfil } from '@/lib/usePerfil';
@@ -9,6 +9,8 @@ import { useSucursalActiva } from '@/lib/useSucursalActiva';
 import { SUCURSALES } from '@/lib/sucursales';
 import { traerTodo } from '@/lib/supabasePaginado';
 import { formatearCoordenadas, parseCoordenadas } from '@/lib/ubicacion';
+import { formatearLargo, longitudM, redondear } from '@/lib/geometria';
+import ImportarCables from '@/components/ImportarCables';
 
 const MapaRed = dynamic(() => import('@/components/MapaRed'), {
   ssr: false,
@@ -155,6 +157,143 @@ function ModalNodo({ nodo, ciudadInicial, onCerrar, onGuardado }) {
   );
 }
 
+// ---------- Guardar o editar un cable ----------
+const TIPOS_CABLE = ['Troncal', 'Distribución', 'Acometida'];
+const COLOR_CABLE = { Troncal: '#C62828', 'Distribución': '#1565C0', Acometida: '#7B8794' };
+const OPCIONES_HILOS = [2, 4, 6, 8, 12, 24, 36, 48, 72, 96, 144];
+
+function ModalCable({ cable, nuevo, ciudadInicial, etiquetas, onCerrar, onGuardado }) {
+  const puntos = cable ? cable.puntos : nuevo.puntos;
+  const largo = cable ? Number(cable.longitud_m) : longitudM(puntos);
+  const origen = cable ? (cable.origen_id ? { tipo: cable.origen_tipo, id: cable.origen_id } : null) : nuevo.origen;
+  const destino = cable ? (cable.destino_id ? { tipo: cable.destino_tipo, id: cable.destino_id } : null) : nuevo.destino;
+  const nombreDe = (x) => (x ? etiquetas.get(`${x.tipo}:${x.id}`) : null);
+  const sugerido = nombreDe(origen) && nombreDe(destino) ? `${nombreDe(origen)} → ${nombreDe(destino)}` : '';
+
+  const [nombre, setNombre] = useState(cable?.nombre || sugerido);
+  const [ciudad, setCiudad] = useState(cable?.ciudad || ciudadInicial);
+  const [tipo, setTipo] = useState(cable?.tipo || 'Distribución');
+  const [hilos, setHilos] = useState(cable?.hilos ?? '');
+  const [instalacion, setInstalacion] = useState(cable?.instalacion || '');
+  const [notas, setNotas] = useState(cable?.notas || '');
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState('');
+
+  async function guardar() {
+    if (!nombre.trim()) return setError('El cable necesita un nombre.');
+    setGuardando(true);
+    setError('');
+    const base = {
+      nombre: nombre.trim(),
+      ciudad,
+      tipo,
+      hilos: hilos ? Number(hilos) : null,
+      instalacion: instalacion || null,
+      notas: notas.trim() || null,
+    };
+    const fila = cable
+      ? base
+      : {
+          ...base,
+          puntos: redondear(puntos),
+          longitud_m: Math.round(largo * 10) / 10,
+          origen_tipo: origen?.tipo || null,
+          origen_id: origen?.id || null,
+          destino_tipo: destino?.tipo || null,
+          destino_id: destino?.id || null,
+        };
+    const consulta = cable ? supabase.from('cables').update(fila).eq('id', cable.id) : supabase.from('cables').insert(fila);
+    const { error: e } = await consulta;
+    setGuardando(false);
+    if (e) {
+      return setError(
+        /relation|cables|schema cache|does not exist/i.test(e.message)
+          ? `${e.message} — ¿Ya ejecutaste supabase/cables_migracion.sql en Supabase?`
+          : e.message
+      );
+    }
+    onGuardado(`✅ Cable ${fila.nombre} guardado (${formatearLargo(largo)}).`);
+  }
+
+  async function eliminar() {
+    if (!window.confirm(`¿Eliminar el cable ${cable.nombre}? Esto no se puede deshacer.`)) return;
+    setGuardando(true);
+    const { error: e } = await supabase.from('cables').delete().eq('id', cable.id);
+    setGuardando(false);
+    if (e) return setError(e.message);
+    onGuardado(`🗑️ Cable ${cable.nombre} eliminado.`);
+  }
+
+  return (
+    <Fondo onCerrar={onCerrar}>
+      <h2 className="font-display text-lg font-bold text-brand-800 mb-1">{cable ? `Editar ${cable.nombre}` : 'Nuevo cable'}</h2>
+      <p className="text-sm text-brand-500 mb-4">
+        📏 {formatearLargo(largo)} · {puntos.length} puntos
+        {(origen || destino) && ` · 🔗 ${nombreDe(origen) || '—'} → ${nombreDe(destino) || '—'}`}
+      </p>
+      <div className="space-y-3">
+        <div>
+          <label className="label">Nombre</label>
+          <input className="input" value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Ej. Troncal Av. Principal" autoFocus />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="label">Ciudad</label>
+            <select className="input" value={ciudad} onChange={(e) => setCiudad(e.target.value)} disabled={!!cable}>
+              {SUCURSALES.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="label">Tipo</label>
+            <select className="input" value={tipo} onChange={(e) => setTipo(e.target.value)} style={{ borderLeft: `5px solid ${COLOR_CABLE[tipo]}` }}>
+              {TIPOS_CABLE.map((t) => (
+                <option key={t} value={t}>{t}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="label">Cantidad de hilos</label>
+            <select className="input" value={hilos} onChange={(e) => setHilos(e.target.value)}>
+              <option value="">Sin indicar</option>
+              {OPCIONES_HILOS.map((h) => (
+                <option key={h} value={h}>{h}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="label">Instalación</label>
+            <select className="input" value={instalacion} onChange={(e) => setInstalacion(e.target.value)}>
+              <option value="">Sin indicar</option>
+              <option value="Aéreo">Aéreo</option>
+              <option value="Subterráneo">Subterráneo</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label className="label">Notas</label>
+          <textarea className="input" rows={2} value={notas} onChange={(e) => setNotas(e.target.value)} />
+        </div>
+      </div>
+      {error && <p className="text-sm mt-3" style={{ color: '#791F1F' }}>⚠️ {error}</p>}
+      <div className="space-y-2 mt-4">
+        <button type="button" className="btn-primary w-full" disabled={guardando} onClick={guardar}>
+          {guardando ? 'Guardando…' : cable ? 'Guardar cambios' : 'Guardar cable'}
+        </button>
+        <button type="button" className="btn-secondary w-full" disabled={guardando} onClick={onCerrar}>
+          {cable ? 'Cancelar' : 'Volver al mapa (sigues dibujando)'}
+        </button>
+        {cable && (
+          <button type="button" className="w-full text-sm underline" style={{ color: '#791F1F' }} disabled={guardando} onClick={eliminar}>
+            🗑️ Eliminar este cable
+          </button>
+        )}
+      </div>
+    </Fondo>
+  );
+}
+
 // ---------- Pantalla ----------
 export default function MapaPage() {
   const { isAdmin } = usePerfil();
@@ -171,6 +310,12 @@ export default function MapaPage() {
   const [colocando, setColocando] = useState(null); // { tipo, id, nombre }
   const [enfocar, setEnfocar] = useState(null);
   const [modalNodo, setModalNodo] = useState(null); // { nodo }
+  const [cables, setCables] = useState([]);
+  const [mostrarCables, setMostrarCables] = useState(true);
+  const [dibujo, setDibujo] = useState(null); // { puntos: [[lat,lng]], snaps: [null | {tipo,id}] }
+  const [modalCable, setModalCable] = useState(null); // { cable } para editar, { nuevo } al terminar de dibujar
+  const [importando, setImportando] = useState(false);
+  const [filtroCable, setFiltroCable] = useState('');
 
   const pendiente = useRef(null); // acción que viene en el enlace (?nap=… / ?colocar=…)
   const arrancoPorUrl = useRef(false);
@@ -230,6 +375,14 @@ export default function MapaPage() {
     const cuenta = new Map();
     for (const f of filas || []) cuenta.set(f.nap_id, (cuenta.get(f.nap_id) || 0) + 1);
     setUsados(cuenta);
+
+    // Los cables no impiden usar el mapa si todavía no se creó su tabla.
+    const rc = await traerTodo(() => {
+      let q = supabase.from('cables').select('*').order('id');
+      if (filtrar) q = q.eq('ciudad', ciudad);
+      return q;
+    });
+    setCables(rc.error ? [] : (rc.data || []).sort(ordenNatural));
     setLoading(false);
 
     const acc = pendiente.current;
@@ -301,6 +454,38 @@ export default function MapaPage() {
     }
   }
 
+  const etiquetas = useMemo(() => {
+    const m = new Map();
+    for (const n of naps) m.set(`nap:${n.id}`, n.nombre);
+    for (const n of nodos) m.set(`nodo:${n.id}`, n.nombre);
+    return m;
+  }, [naps, nodos]);
+
+  function empezarCable() {
+    setColocando(null);
+    setDibujo({ puntos: [], snaps: [] });
+    setMsg('');
+  }
+  function puntoDibujo(lat, lng, snap) {
+    setDibujo((d) => (d ? { puntos: [...d.puntos, [lat, lng]], snaps: [...d.snaps, snap] } : d));
+  }
+  function deshacerPunto() {
+    setDibujo((d) => (d ? { puntos: d.puntos.slice(0, -1), snaps: d.snaps.slice(0, -1) } : d));
+  }
+  function terminarCable() {
+    if (!dibujo || dibujo.puntos.length < 2) return setMsg('Marca al menos 2 puntos para formar un cable.');
+    setModalCable({ nuevo: { puntos: dibujo.puntos, origen: dibujo.snaps[0] || null, destino: dibujo.snaps[dibujo.snaps.length - 1] || null } });
+  }
+  async function cableGuardado(mensaje) {
+    setModalCable(null);
+    setDibujo(null);
+    setMsg(mensaje);
+    await cargar();
+  }
+
+  const cablesVisibles = cables.filter((c) => !filtroCable.trim() || c.nombre.toLowerCase().includes(filtroCable.trim().toLowerCase()));
+  const largoCables = cables.reduce((s, c) => s + (Number(c.longitud_m) || 0), 0);
+
   const sinUbicar = [
     ...naps.filter((n) => n.lat == null).map((n) => ({ ...n, tipoFila: 'nap' })),
     ...nodos.filter((n) => n.lat == null).map((n) => ({ ...n, tipoFila: 'nodo' })),
@@ -335,10 +520,21 @@ export default function MapaPage() {
           <label className="text-sm flex items-center gap-2">
             <input type="checkbox" checked={mostrarNodos} onChange={(e) => setMostrarNodos(e.target.checked)} /> 📡 Nodos ({nodosUbicados})
           </label>
+          <label className="text-sm flex items-center gap-2">
+            <input type="checkbox" checked={mostrarCables} onChange={(e) => setMostrarCables(e.target.checked)} /> 〰️ Cables ({cables.length})
+          </label>
           {isAdmin && (
-            <button type="button" className="btn-primary" onClick={() => setModalNodo({ nodo: null })}>
-              ➕ Nodo
-            </button>
+            <>
+              <button type="button" className="btn-primary" onClick={() => setModalNodo({ nodo: null })}>
+                ➕ Nodo
+              </button>
+              <button type="button" className="btn-primary" disabled={!!dibujo} onClick={empezarCable}>
+                ➕ Cable
+              </button>
+              <button type="button" className="btn-secondary" onClick={() => setImportando(true)}>
+                📥 Importar KMZ
+              </button>
+            </>
           )}
           <div className="flex flex-wrap gap-3 text-xs text-brand-500 md:ml-auto items-center">
             {[
@@ -348,6 +544,11 @@ export default function MapaPage() {
             ].map(([c, t]) => (
               <span key={t} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <span style={{ width: 12, height: 12, borderRadius: 999, background: c }} /> {t}
+              </span>
+            ))}
+            {Object.entries(COLOR_CABLE).map(([t, c]) => (
+              <span key={t} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <span style={{ width: 18, height: 4, borderRadius: 2, background: c }} /> {t}
               </span>
             ))}
           </div>
@@ -363,6 +564,20 @@ export default function MapaPage() {
         </div>
       )}
 
+      {dibujo && (
+        <div className="card p-3 mb-3 flex flex-wrap items-center justify-between gap-2" style={{ background: '#FFF1DD', border: '2px solid #F28A1B' }}>
+          <span className="text-sm font-semibold">
+            〰️ Toca el mapa para marcar el recorrido. Si tocas una NAP o un nodo, el cable se pega a él.
+            <span className="font-normal"> · {dibujo.puntos.length} puntos · {formatearLargo(longitudM(dibujo.puntos))}</span>
+          </span>
+          <span className="flex gap-2">
+            <button type="button" className="btn-secondary" disabled={dibujo.puntos.length === 0} onClick={deshacerPunto}>↩️ Deshacer</button>
+            <button type="button" className="btn-primary" disabled={dibujo.puntos.length < 2} onClick={terminarCable}>✅ Terminar</button>
+            <button type="button" className="btn-secondary" onClick={() => setDibujo(null)}>Cancelar</button>
+          </span>
+        </div>
+      )}
+
       <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
         <div className="card p-2" style={{ height: '68vh', minHeight: 440 }}>
           {loading && naps.length === 0 && nodos.length === 0 ? (
@@ -373,13 +588,19 @@ export default function MapaPage() {
               naps={naps}
               usados={usados}
               nodos={nodos}
+              cables={cables}
+              etiquetas={etiquetas}
               mostrarNaps={mostrarNaps}
               mostrarNodos={mostrarNodos}
+              mostrarCables={mostrarCables}
               isAdmin={isAdmin}
               colocando={!!colocando}
+              dibujando={!!dibujo}
+              borrador={dibujo?.puntos}
               enfocar={enfocar}
               onColocar={colocarAqui}
               onMover={moverPunto}
+              onPuntoDibujo={puntoDibujo}
             />
           )}
         </div>
@@ -441,6 +662,35 @@ export default function MapaPage() {
             )}
           </div>
 
+          <div className="card p-4">
+            <h2 className="font-display font-bold text-brand-800 mb-1">Cables ({cables.length})</h2>
+            {cables.length > 0 && <p className="text-xs text-brand-500 mb-2">Largo total: {formatearLargo(largoCables)}</p>}
+            {cables.length === 0 ? (
+              <p className="text-sm text-brand-500">
+                {isAdmin ? 'Dibuja el primero con ➕ Cable, o importa un KMZ.' : 'Todavía no hay cables registrados.'}
+              </p>
+            ) : (
+              <>
+                <input className="input mb-2" placeholder="🔎 Buscar cable…" value={filtroCable} onChange={(e) => setFiltroCable(e.target.value)} />
+                <div className="space-y-1" style={{ maxHeight: 260, overflowY: 'auto' }}>
+                  {cablesVisibles.slice(0, 100).map((c) => (
+                    <div key={c.id} className="flex items-center justify-between gap-2 text-sm">
+                      <button type="button" className="text-left flex-1" style={{ minWidth: 0 }} onClick={() => setEnfocar({ tipo: 'cable', id: c.id })} title="Ver en el mapa">
+                        <span style={{ display: 'inline-block', width: 14, height: 4, borderRadius: 2, background: COLOR_CABLE[c.tipo], marginRight: 6, verticalAlign: 'middle' }} />
+                        {c.nombre} <span className="text-brand-400">· {formatearLargo(c.longitud_m)}</span>
+                      </button>
+                      {isAdmin && (
+                        <button type="button" className="btn-secondary" style={{ padding: '0 8px' }} onClick={() => setModalCable({ cable: c })}>✏️</button>
+                      )}
+                    </div>
+                  ))}
+                  {cablesVisibles.length > 100 && <p className="text-xs text-brand-400">…y {cablesVisibles.length - 100} más. Usa el buscador.</p>}
+                  {cablesVisibles.length === 0 && <p className="text-xs text-brand-400">Ningún cable coincide.</p>}
+                </div>
+              </>
+            )}
+          </div>
+
           {isAdmin && (
             <p className="text-xs text-brand-400">
               Para corregir la posición de una NAP o un nodo, arrastra su punto en el mapa.
@@ -448,6 +698,31 @@ export default function MapaPage() {
           )}
         </div>
       </div>
+
+      {modalCable && (
+        <ModalCable
+          key={modalCable.cable?.id || 'nuevo'}
+          cable={modalCable.cable || null}
+          nuevo={modalCable.nuevo || null}
+          ciudadInicial={ciudad !== 'todas' ? ciudad : SUCURSALES[0]}
+          etiquetas={etiquetas}
+          onCerrar={() => setModalCable(null)}
+          onGuardado={cableGuardado}
+        />
+      )}
+
+      {importando && (
+        <ImportarCables
+          ciudadInicial={ciudad !== 'todas' ? ciudad : SUCURSALES[0]}
+          onCerrar={() => setImportando(false)}
+          onImportado={async (mensaje, ciudadImportada) => {
+            setImportando(false);
+            setMsg(mensaje);
+            if (ciudad !== 'todas' && ciudad !== ciudadImportada) setCiudad(ciudadImportada);
+            else await cargar();
+          }}
+        />
+      )}
 
       {modalNodo && (
         <ModalNodo
