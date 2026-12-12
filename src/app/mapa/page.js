@@ -163,11 +163,12 @@ const COLOR_CABLE = { Troncal: '#C62828', 'Distribución': '#1565C0', Acometida:
 const OPCIONES_HILOS = [2, 4, 6, 8, 12, 24, 36, 48, 72, 96, 144];
 const PALETA_CABLE = ['#C62828', '#E65100', '#F9A825', '#2E7D32', '#00838F', '#1565C0', '#6A1B9A', '#AD1457', '#6D4C41', '#455A64', '#000000'];
 
-function ModalCable({ cable, nuevo, ciudadInicial, etiquetas, onCerrar, onGuardado }) {
-  const puntos = cable ? cable.puntos : nuevo.puntos;
-  const largo = cable ? Number(cable.longitud_m) : longitudM(puntos);
-  const origen = cable ? (cable.origen_id ? { tipo: cable.origen_tipo, id: cable.origen_id } : null) : nuevo.origen;
-  const destino = cable ? (cable.destino_id ? { tipo: cable.destino_tipo, id: cable.destino_id } : null) : nuevo.destino;
+function ModalCable({ cable, nuevo, trazado, ciudadInicial, etiquetas, onCerrar, onGuardado, onContinuar }) {
+  // `trazado` es el recorrido ampliado de un cable ya guardado (al continuarlo).
+  const puntos = trazado ? trazado.puntos : cable ? cable.puntos : nuevo.puntos;
+  const largo = trazado ? longitudM(puntos) : cable ? Number(cable.longitud_m) : longitudM(puntos);
+  const origen = trazado ? trazado.origen : cable ? (cable.origen_id ? { tipo: cable.origen_tipo, id: cable.origen_id } : null) : nuevo.origen;
+  const destino = trazado ? trazado.destino : cable ? (cable.destino_id ? { tipo: cable.destino_tipo, id: cable.destino_id } : null) : nuevo.destino;
   const nombreDe = (x) => (x ? etiquetas.get(`${x.tipo}:${x.id}`) : null);
   const sugerido = nombreDe(origen) && nombreDe(destino) ? `${nombreDe(origen)} → ${nombreDe(destino)}` : '';
 
@@ -194,17 +195,18 @@ function ModalCable({ cable, nuevo, ciudadInicial, etiquetas, onCerrar, onGuarda
       notas: notas.trim() || null,
       color: color || null,
     };
-    const fila = cable
-      ? base
-      : {
-          ...base,
-          puntos: redondear(puntos),
-          longitud_m: Math.round(largo * 10) / 10,
-          origen_tipo: origen?.tipo || null,
-          origen_id: origen?.id || null,
-          destino_tipo: destino?.tipo || null,
-          destino_id: destino?.id || null,
-        };
+    const fila =
+      cable && !trazado
+        ? base
+        : {
+            ...base,
+            puntos: redondear(puntos),
+            longitud_m: Math.round(largo * 10) / 10,
+            origen_tipo: origen?.tipo || null,
+            origen_id: origen?.id || null,
+            destino_tipo: destino?.tipo || null,
+            destino_id: destino?.id || null,
+          };
     const consulta = cable ? supabase.from('cables').update(fila).eq('id', cable.id) : supabase.from('cables').insert(fila);
     const { error: e } = await consulta;
     setGuardando(false);
@@ -229,15 +231,28 @@ function ModalCable({ cable, nuevo, ciudadInicial, etiquetas, onCerrar, onGuarda
 
   return (
     <Fondo onCerrar={onCerrar}>
-      <h2 className="font-display text-lg font-bold text-brand-800 mb-1">{cable ? `Editar ${cable.nombre}` : 'Nuevo cable'}</h2>
+      <h2 className="font-display text-lg font-bold text-brand-800 mb-1">{cable ? (trazado ? `Guardar ${cable.nombre} con el trazado ampliado` : `Editar ${cable.nombre}`) : 'Nuevo cable'}</h2>
       <p className="text-sm text-brand-500 mb-4">
         📏 {formatearLargo(largo)} · {puntos.length} puntos
         {(origen || destino) && ` · 🔗 ${nombreDe(origen) || '—'} → ${nombreDe(destino) || '—'}`}
       </p>
+      {cable && !trazado && onContinuar && (
+        <div className="rounded-lg p-3 mb-4" style={{ background: '#F5F7F6' }}>
+          <p className="text-sm font-semibold text-brand-700 mb-2">〰️ Continuar este cable en el mapa</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn-secondary" onClick={() => onContinuar(cable, false)}>
+              ➕ Desde el final
+            </button>
+            <button type="button" className="btn-secondary" onClick={() => onContinuar(cable, true)}>
+              ➕ Desde el inicio
+            </button>
+          </div>
+        </div>
+      )}
       <div className="space-y-3">
         <div>
           <label className="label">Nombre</label>
-          <input className="input" value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Ej. Troncal Av. Principal" autoFocus />
+          <input className="input" value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Ej. Troncal Av. Principal" autoFocus={!onContinuar} />
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
@@ -316,9 +331,9 @@ function ModalCable({ cable, nuevo, ciudadInicial, etiquetas, onCerrar, onGuarda
           {guardando ? 'Guardando…' : cable ? 'Guardar cambios' : 'Guardar cable'}
         </button>
         <button type="button" className="btn-secondary w-full" disabled={guardando} onClick={onCerrar}>
-          {cable ? 'Cancelar' : 'Volver al mapa (sigues dibujando)'}
+          {cable && !trazado ? 'Cancelar' : 'Volver al mapa (sigues dibujando)'}
         </button>
-        {cable && (
+        {cable && !trazado && (
           <button type="button" className="w-full text-sm underline" style={{ color: '#791F1F' }} disabled={guardando} onClick={eliminar}>
             🗑️ Eliminar este cable
           </button>
@@ -538,8 +553,31 @@ export default function MapaPage() {
   function deshacerPunto() {
     setDibujo((d) => (d ? { puntos: d.puntos.slice(0, -1), snaps: d.snaps.slice(0, -1) } : d));
   }
+  // Continúa un cable ya guardado: el recorrido existente queda como punto de partida y
+  // cada toque agrega puntos al final (o al inicio, si se elige "desde el inicio").
+  function continuarCable(cable, desdeElInicio) {
+    const snaps = cable.puntos.map(() => null);
+    if (cable.origen_id) snaps[0] = { tipo: cable.origen_tipo, id: cable.origen_id };
+    if (cable.destino_id) snaps[snaps.length - 1] = { tipo: cable.destino_tipo, id: cable.destino_id };
+    const puntos = desdeElInicio ? [...cable.puntos].reverse() : [...cable.puntos];
+    const s = desdeElInicio ? [...snaps].reverse() : snaps;
+    setModalCable(null);
+    setColocando(null);
+    setDibujo({ puntos, snaps: s, cableId: cable.id, invertido: !!desdeElInicio, nombre: cable.nombre });
+    const ultimo = puntos[puntos.length - 1];
+    setEnfocar({ tipo: 'punto', lat: ultimo[0], lng: ultimo[1] });
+    setMsg('');
+  }
   function terminarCable() {
     if (!dibujo || dibujo.puntos.length < 2) return setMsg('Marca al menos 2 puntos para formar un cable.');
+    if (dibujo.cableId) {
+      const cable = cables.find((c) => c.id === dibujo.cableId);
+      if (!cable) return setMsg('No encontré el cable que se estaba continuando.');
+      // Si se continuó desde el inicio, se devuelve a su sentido original.
+      const ps = dibujo.invertido ? [...dibujo.puntos].reverse() : dibujo.puntos;
+      const ss = dibujo.invertido ? [...dibujo.snaps].reverse() : dibujo.snaps;
+      return setModalCable({ cable, trazado: { puntos: ps, origen: ss[0] || null, destino: ss[ss.length - 1] || null } });
+    }
     setModalCable({ nuevo: { puntos: dibujo.puntos, origen: dibujo.snaps[0] || null, destino: dibujo.snaps[dibujo.snaps.length - 1] || null } });
   }
   async function cableGuardado(mensaje) {
@@ -676,7 +714,7 @@ export default function MapaPage() {
       {dibujo && (
         <div className="card p-3 mb-3 flex flex-wrap items-center justify-between gap-2" style={{ background: '#FFF1DD', border: '2px solid #F28A1B' }}>
           <span className="text-sm font-semibold">
-            〰️ Toca el mapa para marcar el recorrido. Si tocas una NAP o un nodo, el cable se pega a él.
+            {dibujo.cableId ? `〰️ Continuando ${dibujo.nombre}: toca el mapa para agregar puntos${dibujo.invertido ? ' al inicio' : ' al final'}. Deshacer quita los últimos.` : '〰️ Toca el mapa para marcar el recorrido. Si tocas una NAP o un nodo, el cable se pega a él.'}
             <span className="font-normal"> · {dibujo.puntos.length} puntos · {formatearLargo(longitudM(dibujo.puntos))}</span>
           </span>
           <span className="flex gap-2">
@@ -702,6 +740,7 @@ export default function MapaPage() {
               mostrarNaps={mostrarNaps}
               mostrarNodos={mostrarNodos}
               mostrarCables={mostrarCables}
+              ocultarCable={dibujo?.cableId || null}
               isAdmin={isAdmin}
               editarPosiciones={editarPosiciones}
               colocando={!!colocando}
@@ -801,7 +840,10 @@ export default function MapaPage() {
                         {c.nombre} <span className="text-brand-400">· {formatearLargo(c.longitud_m)}</span>
                       </button>
                       {isAdmin && (
-                        <button type="button" className="btn-secondary" style={{ padding: '0 8px' }} onClick={() => setModalCable({ cable: c })}>✏️</button>
+                        <span className="flex gap-1">
+                          <button type="button" className="btn-secondary" style={{ padding: '0 8px' }} onClick={() => continuarCable(c, false)} title="Continuar este cable desde su final">➕</button>
+                          <button type="button" className="btn-secondary" style={{ padding: '0 8px' }} onClick={() => setModalCable({ cable: c })} title="Editar">✏️</button>
+                        </span>
                       )}
                     </div>
                   ))}
@@ -825,10 +867,12 @@ export default function MapaPage() {
           key={modalCable.cable?.id || 'nuevo'}
           cable={modalCable.cable || null}
           nuevo={modalCable.nuevo || null}
+          trazado={modalCable.trazado || null}
           ciudadInicial={ciudad !== 'todas' ? ciudad : SUCURSALES[0]}
           etiquetas={etiquetas}
           onCerrar={() => setModalCable(null)}
           onGuardado={cableGuardado}
+          onContinuar={continuarCable}
         />
       )}
 

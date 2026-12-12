@@ -94,6 +94,7 @@ export default function MapaRed({
   mostrarNaps,
   mostrarNodos,
   mostrarCables,
+  ocultarCable,
   isAdmin,
   editarPosiciones,
   colocando,
@@ -177,7 +178,7 @@ export default function MapaRed({
 
     if (mostrarCables) {
       for (const c of cables || []) {
-        if (!Array.isArray(c.puntos) || c.puntos.length < 2) continue;
+        if (!Array.isArray(c.puntos) || c.puntos.length < 2 || c.id === ocultarCable) continue; // el que se está continuando se ve como borrador
         const est = ESTILO_CABLE[c.tipo] || ESTILO_CABLE['Distribución'];
         const pl = L.polyline(c.puntos, { ...est, color: c.color || est.color, opacity: 0.85, interactive: !dibujando && !colocando }).addTo(g);
         if (!dibujando && !colocando) pl.bindPopup(popupCable(c, etiquetas || new Map()), { closeButton: true });
@@ -227,12 +228,16 @@ export default function MapaRed({
       else if (limites.isValid()) m.setView(limites.getCenter(), 17);
       else m.setView(CENTROS[ciudad] || CENTROS['El Alto'], 14);
     }
-  }, [naps, nodos, usados, cables, etiquetas, mostrarNaps, mostrarNodos, mostrarCables, isAdmin, editarPosiciones, ciudad, dibujando, colocando]);
+  }, [naps, nodos, usados, cables, etiquetas, mostrarNaps, mostrarNodos, mostrarCables, ocultarCable, isAdmin, editarPosiciones, ciudad, dibujando, colocando]);
 
   // Acercar el mapa a un punto o cable y abrir su información.
   useEffect(() => {
     const m = mapa.current;
     if (!m || !enfocar) return;
+    if (enfocar.tipo === 'punto') {
+      m.setView([enfocar.lat, enfocar.lng], Math.max(m.getZoom(), 17));
+      return;
+    }
     if (enfocar.tipo === 'cable') {
       const pl = lineasMapa.current.get(enfocar.id);
       if (pl) {
