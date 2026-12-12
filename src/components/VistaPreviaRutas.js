@@ -44,7 +44,7 @@ export default function VistaPreviaRutas({ lineas, resaltada, ciudad }) {
         elegida = l;
         continue; // se dibuja al final para que quede encima
       }
-      const pl = L.polyline(l.puntos, l.sel ? { color: '#1565C0', weight: 3, opacity: 0.9 } : { color: '#9AA5A0', weight: 2, opacity: 0.6, dashArray: '4 4' }).addTo(g);
+      const pl = L.polyline(l.puntos, l.sel ? { color: l.color || '#1565C0', weight: 3, opacity: 0.9 } : { color: '#9AA5A0', weight: 2, opacity: 0.6, dashArray: '4 4' }).addTo(g);
       if (l.sel || !hayMarcadas) limites.extend(pl.getBounds());
     }
     if (elegida) {

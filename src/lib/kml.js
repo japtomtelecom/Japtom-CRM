@@ -31,9 +31,42 @@ export function parsearKml(texto) {
       .map(([lo, la]) => [Number(la), Number(lo)])
       .filter(([la, lo]) => valido(la, lo));
 
+  // Colores de línea definidos en el archivo (Google Earth los guarda como aabbggrr).
+  // El blanco puro es el valor por defecto de Google Earth y no se ve en el mapa: se ignora.
+  const aHex = (c) => {
+    const m = /^([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec((c || '').trim());
+    if (!m) return null;
+    const hex = `#${m[4]}${m[3]}${m[2]}`.toLowerCase();
+    return hex === '#ffffff' ? null : hex;
+  };
+  const colorDeEstilo = (st) => {
+    const ls = st.getElementsByTagName('LineStyle')[0];
+    return ls ? aHex(textoDe(ls, 'color')) : null;
+  };
+  const estilos = new Map();
+  for (const st of Array.from(doc.getElementsByTagName('Style'))) {
+    const id = st.getAttribute('id');
+    const c = colorDeEstilo(st);
+    if (id && c) estilos.set(id, c);
+  }
+  for (const sm of Array.from(doc.getElementsByTagName('StyleMap'))) {
+    const id = sm.getAttribute('id');
+    for (const par of Array.from(sm.getElementsByTagName('Pair'))) {
+      if (textoDe(par, 'key') !== 'normal') continue;
+      const ref = textoDe(par, 'styleUrl').split('#').pop();
+      if (id && estilos.has(ref)) estilos.set(id, estilos.get(ref));
+    }
+  }
+  const colorDeMarca = (marca) => {
+    for (const h of marca.children) if (h.tagName === 'Style') return colorDeEstilo(h);
+    const ref = textoDe(marca, 'styleUrl').split('#').pop();
+    return estilos.get(ref) || null;
+  };
+
   const lineas = [];
   const puntos = [];
   for (const marca of Array.from(doc.getElementsByTagName('Placemark'))) {
+    const color = colorDeMarca(marca);
     const nombre = textoDe(marca, 'name') || 'Sin nombre';
     const carpeta = carpetaDe(marca);
 
@@ -52,7 +85,7 @@ export function parsearKml(texto) {
     }
     trozos.forEach((pts, i) => {
       if (pts.length >= 2) {
-        lineas.push({ nombre: trozos.length > 1 ? `${nombre} (${i + 1})` : nombre, carpeta, puntos: pts });
+        lineas.push({ nombre: trozos.length > 1 ? `${nombre} (${i + 1})` : nombre, carpeta, puntos: pts, color });
       }
     });
 

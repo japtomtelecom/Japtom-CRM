@@ -179,7 +179,7 @@ export default function MapaRed({
       for (const c of cables || []) {
         if (!Array.isArray(c.puntos) || c.puntos.length < 2) continue;
         const est = ESTILO_CABLE[c.tipo] || ESTILO_CABLE['Distribución'];
-        const pl = L.polyline(c.puntos, { ...est, opacity: 0.85, interactive: !dibujando && !colocando }).addTo(g);
+        const pl = L.polyline(c.puntos, { ...est, color: c.color || est.color, opacity: 0.85, interactive: !dibujando && !colocando }).addTo(g);
         if (!dibujando && !colocando) pl.bindPopup(popupCable(c, etiquetas || new Map()), { closeButton: true });
         lineasMapa.current.set(c.id, pl);
         limites.extend(pl.getBounds());

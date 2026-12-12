@@ -161,6 +161,7 @@ function ModalNodo({ nodo, ciudadInicial, onCerrar, onGuardado }) {
 const TIPOS_CABLE = ['Troncal', 'Distribución', 'Acometida'];
 const COLOR_CABLE = { Troncal: '#C62828', 'Distribución': '#1565C0', Acometida: '#7B8794' };
 const OPCIONES_HILOS = [2, 4, 6, 8, 12, 24, 36, 48, 72, 96, 144];
+const PALETA_CABLE = ['#C62828', '#E65100', '#F9A825', '#2E7D32', '#00838F', '#1565C0', '#6A1B9A', '#AD1457', '#6D4C41', '#455A64', '#000000'];
 
 function ModalCable({ cable, nuevo, ciudadInicial, etiquetas, onCerrar, onGuardado }) {
   const puntos = cable ? cable.puntos : nuevo.puntos;
@@ -176,6 +177,7 @@ function ModalCable({ cable, nuevo, ciudadInicial, etiquetas, onCerrar, onGuarda
   const [hilos, setHilos] = useState(cable?.hilos ?? '');
   const [instalacion, setInstalacion] = useState(cable?.instalacion || '');
   const [notas, setNotas] = useState(cable?.notas || '');
+  const [color, setColor] = useState(cable?.color || ''); // vacío = el color del tipo
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState('');
 
@@ -190,6 +192,7 @@ function ModalCable({ cable, nuevo, ciudadInicial, etiquetas, onCerrar, onGuarda
       hilos: hilos ? Number(hilos) : null,
       instalacion: instalacion || null,
       notas: notas.trim() || null,
+      color: color || null,
     };
     const fila = cable
       ? base
@@ -272,6 +275,37 @@ function ModalCable({ cable, nuevo, ciudadInicial, etiquetas, onCerrar, onGuarda
           </div>
         </div>
         <div>
+          <label className="label">Color del trazado</label>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setColor('')}
+              className={color ? 'btn-secondary' : 'btn-primary'}
+              style={{ padding: '2px 10px', fontSize: 13 }}
+              title={`El color de ${tipo}`}
+            >
+              Automático
+            </button>
+            {PALETA_CABLE.map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => setColor(c)}
+                aria-label={`Color ${c}`}
+                style={{ width: 28, height: 28, borderRadius: 999, background: c, border: color.toLowerCase() === c.toLowerCase() ? '3px solid #123' : '2px solid #fff', boxShadow: '0 0 0 1px #9AA5A0', cursor: 'pointer' }}
+              />
+            ))}
+            <input
+              type="color"
+              value={color || COLOR_CABLE[tipo]}
+              onChange={(e) => setColor(e.target.value)}
+              title="Otro color"
+              style={{ width: 36, height: 30, padding: 0, border: '1px solid #CFE3DC', borderRadius: 6 }}
+            />
+          </div>
+          <div style={{ marginTop: 8, height: 6, borderRadius: 3, background: color || COLOR_CABLE[tipo] }} />
+        </div>
+        <div>
           <label className="label">Notas</label>
           <textarea className="input" rows={2} value={notas} onChange={(e) => setNotas(e.target.value)} />
         </div>
@@ -318,6 +352,7 @@ export default function MapaPage() {
   const [modalCable, setModalCable] = useState(null); // { cable } para editar, { nuevo } al terminar de dibujar
   const [importando, setImportando] = useState(false);
   const [filtroCable, setFiltroCable] = useState('');
+  const [colorLote, setColorLote] = useState('#E65100');
 
   const pendiente = useRef(null); // acción que viene en el enlace (?nap=… / ?colocar=…)
   const arrancoPorUrl = useRef(false);
@@ -512,6 +547,21 @@ export default function MapaPage() {
     setDibujo(null);
     setMsg(mensaje);
     await cargar();
+  }
+
+  // Pinta (o quita el color a) todos los cables que se ven en la lista lateral.
+  async function pintarLista(color) {
+    const ids = cablesVisibles.map((c) => c.id);
+    if (!ids.length) return;
+    const texto = color ? 'del color elegido' : 'con el color automático de su tipo';
+    if (ids.length > 1 && !window.confirm(`¿Pintar ${ids.length} cables ${texto}?`)) return;
+    for (let i = 0; i < ids.length; i += 50) {
+      const { error } = await supabase.from('cables').update({ color }).in('id', ids.slice(i, i + 50));
+      if (error) return setMsg('No se pudo pintar: ' + mensajeError(error));
+    }
+    const set = new Set(ids);
+    setCables((prev) => prev.map((c) => (set.has(c.id) ? { ...c, color } : c)));
+    setMsg(`🎨 ${ids.length} cable${ids.length === 1 ? '' : 's'} ${color ? 'pintado' + (ids.length === 1 ? '' : 's') : 'con color automático'}.`);
   }
 
   const cablesVisibles = cables.filter((c) => !filtroCable.trim() || c.nombre.toLowerCase().includes(filtroCable.trim().toLowerCase()));
@@ -732,11 +782,22 @@ export default function MapaPage() {
             ) : (
               <>
                 <input className="input mb-2" placeholder="🔎 Buscar cable…" value={filtroCable} onChange={(e) => setFiltroCable(e.target.value)} />
+                {isAdmin && (
+                  <div className="flex flex-wrap items-center gap-2 mb-2 text-xs">
+                    <input type="color" value={colorLote} onChange={(e) => setColorLote(e.target.value)} style={{ width: 34, height: 28, padding: 0, border: '1px solid #CFE3DC', borderRadius: 6 }} title="Color para pintar" />
+                    <button type="button" className="btn-secondary" style={{ padding: '2px 8px' }} onClick={() => pintarLista(colorLote)}>
+                      🎨 Pintar los {cablesVisibles.length}
+                    </button>
+                    <button type="button" className="underline text-brand-500" onClick={() => pintarLista(null)}>
+                      automático
+                    </button>
+                  </div>
+                )}
                 <div className="space-y-1" style={{ maxHeight: 260, overflowY: 'auto' }}>
                   {cablesVisibles.slice(0, 100).map((c) => (
                     <div key={c.id} className="flex items-center justify-between gap-2 text-sm">
                       <button type="button" className="text-left flex-1" style={{ minWidth: 0 }} onClick={() => setEnfocar({ tipo: 'cable', id: c.id })} title="Ver en el mapa">
-                        <span style={{ display: 'inline-block', width: 14, height: 4, borderRadius: 2, background: COLOR_CABLE[c.tipo], marginRight: 6, verticalAlign: 'middle' }} />
+                        <span style={{ display: 'inline-block', width: 14, height: 4, borderRadius: 2, background: c.color || COLOR_CABLE[c.tipo], marginRight: 6, verticalAlign: 'middle' }} />
                         {c.nombre} <span className="text-brand-400">· {formatearLargo(c.longitud_m)}</span>
                       </button>
                       {isAdmin && (

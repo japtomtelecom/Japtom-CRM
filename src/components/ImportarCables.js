@@ -55,6 +55,7 @@ export default function ImportarCables({ ciudadInicial, onCerrar, onImportado })
   const [filtroTexto, setFiltroTexto] = useState('');
   const [resaltada, setResaltada] = useState(null);
   const [tipoMasivo, setTipoMasivo] = useState('Distribución');
+  const [colorMasivo, setColorMasivo] = useState('#E65100');
   const [simplificarTrazados, setSimplificarTrazados] = useState(true);
   const [borrarAntes, setBorrarAntes] = useState(false);
   const [progreso, setProgreso] = useState(null); // { hecho, total }
@@ -80,6 +81,7 @@ export default function ImportarCables({ ciudadInicial, onCerrar, onImportado })
             puntos: l.puntos,
             largo,
             tipo: adivinarTipo(l.nombre, l.carpeta),
+            color: l.color || null, // el color que traía el archivo (null = el del tipo)
             // Los tramos diminutos o lejísimos de la ciudad suelen ser basura: arrancan desmarcados.
             sel: largo >= 5 && distanciaACiudad(l.puntos, ciudad) <= LEJOS_M,
           };
@@ -108,6 +110,7 @@ export default function ImportarCables({ ciudadInicial, onCerrar, onImportado })
 
   const marcadas = (lineas || []).filter((l) => l.sel);
   const largoMarcado = marcadas.reduce((s, l) => s + l.largo, 0);
+  const conColor = (lineas || []).filter((l) => l.color).length;
   const lejos = (lineas || []).filter((l) => distanciaACiudad(l.puntos, ciudad) > LEJOS_M).length;
 
   const cambiar = (id, parche) => setLineas((prev) => prev.map((l) => (l.id === id ? { ...l, ...parche } : l)));
@@ -132,6 +135,7 @@ export default function ImportarCables({ ciudadInicial, onCerrar, onImportado })
         tipo: l.tipo,
         puntos: redondear(simplificarTrazados ? simplificar(l.puntos, 1) : l.puntos),
         longitud_m: Math.round(l.largo * 10) / 10, // el largo se calcula del trazado original
+        color: l.color || null,
       }));
       const lote = 40;
       for (let i = 0; i < filas.length; i += lote) {
@@ -252,7 +256,22 @@ export default function ImportarCables({ ciudadInicial, onCerrar, onImportado })
         <button type="button" className="btn-secondary" onClick={() => cambiarVisibles((l) => (l.sel ? { tipo: tipoMasivo } : {}))}>
           Aplicar
         </button>
+        <div>
+          <label className="label">Color para los visibles marcados</label>
+          <input type="color" value={colorMasivo} onChange={(e) => setColorMasivo(e.target.value)} style={{ width: 56, height: 38, padding: 2, border: '1px solid #CFE3DC', borderRadius: 8 }} />
+        </div>
+        <button type="button" className="btn-secondary" onClick={() => cambiarVisibles((l) => (l.sel ? { color: colorMasivo } : {}))}>
+          🎨 Pintar
+        </button>
+        <button type="button" className="btn-secondary" onClick={() => setLineas((prev) => prev.map((l) => ({ ...l, color: null })))} title="Cada cable usará el color de su tipo">
+          Colores automáticos
+        </button>
       </div>
+      {conColor > 0 && (
+        <p className="text-xs text-brand-500 mb-3">
+          🎨 El archivo trae colores en {conColor} tramo{conColor === 1 ? '' : 's'} y se van a conservar. Puedes cambiarlos abajo, o usar “Colores automáticos”.
+        </p>
+      )}
 
       <div className="border border-brand-100 rounded-lg mb-3" style={{ maxHeight: 280, overflowY: 'auto' }}>
         <table className="w-full text-sm">
@@ -262,6 +281,7 @@ export default function ImportarCables({ ciudadInicial, onCerrar, onImportado })
               <th className="p-2">Nombre</th>
               <th className="p-2">Carpeta</th>
               <th className="p-2">Tipo</th>
+              <th className="p-2">Color</th>
               <th className="p-2 text-right">Largo</th>
             </tr>
           </thead>
@@ -292,6 +312,20 @@ export default function ImportarCables({ ciudadInicial, onCerrar, onImportado })
                       <option key={t} value={t}>{t}</option>
                     ))}
                   </select>
+                </td>
+                <td className="p-2 whitespace-nowrap">
+                  <input
+                    type="color"
+                    value={l.color || COLOR_TIPO[l.tipo]}
+                    onChange={(e) => cambiar(l.id, { color: e.target.value })}
+                    style={{ width: 36, height: 28, padding: 0, border: '1px solid #CFE3DC', borderRadius: 6 }}
+                    title={l.color ? 'Color propio' : 'Color automático del tipo'}
+                  />
+                  {l.color && (
+                    <button type="button" className="text-xs underline text-brand-500 ml-1" onClick={() => cambiar(l.id, { color: null })} title="Volver al color del tipo">
+                      auto
+                    </button>
+                  )}
                 </td>
                 <td className="p-2 text-right whitespace-nowrap">{formatearLargo(l.largo)}</td>
               </tr>
