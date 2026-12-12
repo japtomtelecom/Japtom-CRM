@@ -535,6 +535,9 @@ export default function NapsPage() {
                   ))}
                 </select>
               )}
+              <button type="button" className="btn-primary" disabled={creando} onClick={() => crearNap('1x2')}>
+                ➕ NAP 1x2
+              </button>
               <button type="button" className="btn-primary" disabled={creando} onClick={() => crearNap('1x4')}>
                 ➕ NAP 1x4
               </button>
@@ -598,7 +601,7 @@ export default function NapsPage() {
         <div className="card p-6 text-center text-brand-500">
           {naps.length === 0
             ? isAdmin
-              ? 'Todavía no hay NAP en esta ciudad. Crea la primera con ➕ NAP 1x4 o ➕ NAP 1x8.'
+              ? 'Todavía no hay NAP en esta ciudad. Crea la primera con ➕ NAP 1x2, 1x4 o 1x8.'
               : 'Todavía no hay NAP registradas en esta ciudad.'
             : 'Ninguna NAP coincide con la búsqueda.'}
         </div>

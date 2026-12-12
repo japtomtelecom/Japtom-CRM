@@ -95,6 +95,7 @@ export default function MapaRed({
   mostrarNodos,
   mostrarCables,
   isAdmin,
+  editarPosiciones,
   colocando,
   dibujando,
   borrador,
@@ -189,7 +190,7 @@ export default function MapaRed({
     const agregar = (clave, tipo, fila, icono, html) => {
       const mk = L.marker([fila.lat, fila.lng], {
         icon: icono,
-        draggable: !!isAdmin && !dibujando,
+        draggable: !!isAdmin && !!editarPosiciones && !dibujando, // por defecto los puntos quedan fijos
         title: fila.nombre,
         bubblingMouseEvents: true, // un toque sobre el punto también cuenta como toque en el mapa (para pegar el cable)
       }).addTo(g);
@@ -226,7 +227,7 @@ export default function MapaRed({
       else if (limites.isValid()) m.setView(limites.getCenter(), 17);
       else m.setView(CENTROS[ciudad] || CENTROS['El Alto'], 14);
     }
-  }, [naps, nodos, usados, cables, etiquetas, mostrarNaps, mostrarNodos, mostrarCables, isAdmin, ciudad, dibujando, colocando]);
+  }, [naps, nodos, usados, cables, etiquetas, mostrarNaps, mostrarNodos, mostrarCables, isAdmin, editarPosiciones, ciudad, dibujando, colocando]);
 
   // Acercar el mapa a un punto o cable y abrir su información.
   useEffect(() => {

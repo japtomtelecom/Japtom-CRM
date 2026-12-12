@@ -15,7 +15,7 @@ export const HILOS = [
   { n: 12, nombre: 'Celeste', hex: '#26C6DA', texto: '#333333' },
 ];
 
-export const TIPOS_NAP = { '1x4': 4, '1x8': 8 };
+export const TIPOS_NAP = { '1x2': 2, '1x4': 4, '1x8': 8 };
 
 export const puertosDe = (tipo) => TIPOS_NAP[tipo] || 8;
 export const hiloDe = (n) => HILOS[(Number(n) || 1) - 1];

@@ -308,6 +308,8 @@ export default function MapaPage() {
   const [mostrarNaps, setMostrarNaps] = useState(true);
   const [mostrarNodos, setMostrarNodos] = useState(true);
   const [colocando, setColocando] = useState(null); // { tipo, id, nombre }
+  const [editarPosiciones, setEditarPosiciones] = useState(false); // por defecto las NAP y nodos quedan fijos
+  const [ultimoMovimiento, setUltimoMovimiento] = useState(null); // { tipo, id, nombre, antes: { lat, lng } }
   const [enfocar, setEnfocar] = useState(null);
   const [modalNodo, setModalNodo] = useState(null); // { nodo }
   const [cables, setCables] = useState([]);
@@ -425,16 +427,45 @@ export default function MapaPage() {
     cambiarLocal(c.tipo, c.id, { lat, lng });
     setColocando(null);
     setEnfocar({ tipo: c.tipo, id: c.id });
-    setMsg(`✅ ${c.nombre} quedó ubicada en el mapa. Si no es el punto exacto, arrástrala.`);
+    setMsg(`✅ ${c.nombre} quedó ubicada en el mapa. Si no es el punto exacto, pulsa 🔒 Posiciones fijas para desbloquear y arrástrala.`);
+  }
+
+  // Si se deja activada la edición de posiciones, se vuelve a bloquear sola a los 5 minutos.
+  useEffect(() => {
+    if (!editarPosiciones) return;
+    const t = setTimeout(() => {
+      setEditarPosiciones(false);
+      setMsg('🔒 Las posiciones se bloquearon de nuevo por inactividad.');
+    }, 5 * 60 * 1000);
+    return () => clearTimeout(t);
+  }, [editarPosiciones]);
+
+  async function deshacerMovimiento() {
+    const u = ultimoMovimiento;
+    if (!u) return;
+    const { error } = await supabase.from(u.tipo === 'nap' ? 'naps' : 'nodos').update(u.antes).eq('id', u.id);
+    if (error) return setMsg('No se pudo deshacer: ' + mensajeError(error));
+    cambiarLocal(u.tipo, u.id, u.antes);
+    setUltimoMovimiento(null);
+    setMsg(`↩️ ${u.nombre} volvió a su posición anterior.`);
   }
 
   async function moverPunto(tipo, id, lat, lng) {
+    const fila = (tipo === 'nap' ? naps : nodos).find((x) => x.id === id);
+    // Un arrastre por error no se guarda: hay que confirmarlo.
+    if (!window.confirm(`¿Mover ${fila?.nombre || 'este punto'} a la nueva posición?`)) {
+      // Se redibuja desde los datos guardados, así el punto vuelve a su lugar.
+      if (tipo === 'nap') setNaps((prev) => [...prev]);
+      else setNodos((prev) => [...prev]);
+      return;
+    }
     const { error } = await supabase.from(tipo === 'nap' ? 'naps' : 'nodos').update({ lat, lng }).eq('id', id);
     if (error) {
       setMsg('No se pudo guardar la nueva posición: ' + mensajeError(error));
       return cargar();
     }
     cambiarLocal(tipo, id, { lat, lng });
+    if (fila && fila.lat != null) setUltimoMovimiento({ tipo, id, nombre: fila.nombre, antes: { lat: fila.lat, lng: fila.lng } });
     setMsg('✅ Ubicación actualizada.');
   }
 
@@ -534,6 +565,15 @@ export default function MapaPage() {
               <button type="button" className="btn-secondary" onClick={() => setImportando(true)}>
                 📥 Importar KMZ
               </button>
+              <button
+                type="button"
+                className={editarPosiciones ? 'btn-primary' : 'btn-secondary'}
+                style={editarPosiciones ? { background: '#B7791F' } : undefined}
+                onClick={() => setEditarPosiciones((v) => !v)}
+                title="Mientras estén fijas, las NAP y los nodos no se pueden arrastrar por error"
+              >
+                {editarPosiciones ? '🔓 Editando posiciones' : '🔒 Posiciones fijas'}
+              </button>
             </>
           )}
           <div className="flex flex-wrap gap-3 text-xs text-brand-500 md:ml-auto items-center">
@@ -555,7 +595,26 @@ export default function MapaPage() {
         </div>
       </div>
 
-      {msg && <p className="text-sm mb-3 text-brand-700">{msg}</p>}
+      {msg && (
+        <p className="text-sm mb-3 text-brand-700">
+          {msg}
+          {ultimoMovimiento && msg.startsWith('✅ Ubicación actualizada') && (
+            <>
+              {' '}
+              <button type="button" className="underline" onClick={deshacerMovimiento}>
+                ↩️ Deshacer
+              </button>
+            </>
+          )}
+        </p>
+      )}
+
+      {isAdmin && editarPosiciones && (
+        <div className="card p-3 mb-3 flex flex-wrap items-center justify-between gap-2" style={{ background: '#FFF4D6', border: '2px solid #E0A800' }}>
+          <span className="text-sm font-semibold">🔓 Puedes arrastrar las NAP y los nodos. Cada movimiento pide confirmación.</span>
+          <button type="button" className="btn-primary" onClick={() => setEditarPosiciones(false)}>🔒 Bloquear</button>
+        </div>
+      )}
 
       {colocando && (
         <div className="card p-3 mb-3 flex flex-wrap items-center justify-between gap-2" style={{ background: '#FFF4D6', border: '2px solid #E0A800' }}>
@@ -594,6 +653,7 @@ export default function MapaPage() {
               mostrarNodos={mostrarNodos}
               mostrarCables={mostrarCables}
               isAdmin={isAdmin}
+              editarPosiciones={editarPosiciones}
               colocando={!!colocando}
               dibujando={!!dibujo}
               borrador={dibujo?.puntos}
@@ -693,7 +753,7 @@ export default function MapaPage() {
 
           {isAdmin && (
             <p className="text-xs text-brand-400">
-              Para corregir la posición de una NAP o un nodo, arrastra su punto en el mapa.
+              Las NAP y los nodos están fijos para que no se muevan por error. Para corregir una posición, pulsa 🔒 Posiciones fijas y arrastra su punto.
             </p>
           )}
         </div>
