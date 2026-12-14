@@ -20,7 +20,7 @@ const TIPOS = [
 export default function TrabajosAdicionalesPage() {
   const { isAdmin } = usePerfil();
   const { bloqueados, marcar: marcarBloqueado } = useServicioBloqueado();
-  const { sucursalActiva, esFija } = useSucursalActiva();
+  const { sucursalActiva, esFija, elegir } = useSucursalActiva();
 
   const [trabajos, setTrabajos] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -198,7 +198,7 @@ export default function TrabajosAdicionalesPage() {
         {esFija ? (
           <span className="text-sm text-brand-500">📍 Sucursal: {ciudadFiltro}</span>
         ) : (
-          <select className="input md:max-w-[200px]" value={ciudadFiltro} onChange={(e) => setCiudadFiltro(e.target.value)}>
+          <select className="input md:max-w-[200px]" value={ciudadFiltro} onChange={(e) => { setCiudadFiltro(e.target.value); elegir(e.target.value === 'todas' ? 'Todas' : e.target.value); }}>
             <option value="todas">Todas las ciudades</option>
             <option value="El Alto">El Alto</option>
             <option value="Tarija">Tarija</option>

@@ -60,7 +60,7 @@ function AlarmaInstalacionesPendientes({ clientes }) {
 }
 
 export default function DashboardPage() {
-  const { sucursalActiva, esFija } = useSucursalActiva();
+  const { sucursalActiva, esFija, elegir } = useSucursalActiva();
   const { isAdmin } = usePerfil();
   const [clientes, setClientes] = useState(null);
   const [pagos, setPagos] = useState(null);
@@ -154,7 +154,7 @@ export default function DashboardPage() {
         {esFija ? (
           <span className="text-sm text-brand-500">📍 Sucursal: {ciudad}</span>
         ) : (
-          <select className="input md:max-w-[200px]" value={ciudad} onChange={(e) => setCiudad(e.target.value)}>
+          <select className="input md:max-w-[200px]" value={ciudad} onChange={(e) => { setCiudad(e.target.value); elegir(e.target.value === 'todas' ? 'Todas' : e.target.value); }}>
             <option value="todas">Todas las ciudades</option>
             <option value="El Alto">El Alto</option>
             <option value="Tarija">Tarija</option>

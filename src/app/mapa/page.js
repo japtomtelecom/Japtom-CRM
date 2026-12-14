@@ -11,6 +11,9 @@ import { traerTodo } from '@/lib/supabasePaginado';
 import { formatearCoordenadas, parseCoordenadas } from '@/lib/ubicacion';
 import { formatearLargo, longitudM, redondear } from '@/lib/geometria';
 import ImportarCables from '@/components/ImportarCables';
+import BuscarCliente from '@/components/BuscarCliente';
+import ExportarRed from '@/components/ExportarRed';
+import PanelFactibilidad, { calcularResultado, lineasDeResultado } from '@/components/PanelFactibilidad';
 
 const MapaRed = dynamic(() => import('@/components/MapaRed'), {
   ssr: false,
@@ -19,6 +22,8 @@ const MapaRed = dynamic(() => import('@/components/MapaRed'), {
 
 const TIPOS_NODO = ['OLT', 'Router', 'Torre', 'Otro'];
 const EMOJI_NODO = { OLT: '📡', Router: '🛜', Torre: '🗼', Otro: '📍' };
+const TABLA = { nap: 'naps', nodo: 'nodos', cliente: 'clientes' };
+const COLUMNAS_CLIENTE = 'id, codigo, nombre, telefono, direccion, ciudad, activo, estado_retiro, servicio_bloqueado, lat, lng';
 const ordenNatural = (a, b) => a.nombre.localeCompare(b.nombre, 'es', { numeric: true });
 
 function mensajeError(error) {
@@ -346,7 +351,7 @@ function ModalCable({ cable, nuevo, trazado, ciudadInicial, etiquetas, onCerrar,
 // ---------- Pantalla ----------
 export default function MapaPage() {
   const { isAdmin } = usePerfil();
-  const { sucursalActiva, esFija } = useSucursalActiva();
+  const { sucursalActiva, esFija, elegir } = useSucursalActiva();
 
   const [ciudad, setCiudad] = useState('todas');
   const [naps, setNaps] = useState([]);
@@ -368,6 +373,27 @@ export default function MapaPage() {
   const [importando, setImportando] = useState(false);
   const [filtroCable, setFiltroCable] = useState('');
   const [colorLote, setColorLote] = useState('#E65100');
+  const [clientesMapa, setClientesMapa] = useState([]);
+  const [mostrarClientes, setMostrarClientes] = useState(true);
+  const [ocupados, setOcupados] = useState(new Map()); // nap_id → Set de puertos ocupados
+  const [verFact, setVerFact] = useState(false);
+  const [fact, setFact] = useState(null); // { lat, lng, nombre, clave }
+  const [marcandoFact, setMarcandoFact] = useState(false);
+  const [alcance, setAlcanceEstado] = useState(200);
+  const [modalCliente, setModalCliente] = useState(null); // { modo: 'ubicar' | 'guardarPunto' }
+  const [exportando, setExportando] = useState(false);
+
+  // El alcance de acometida se recuerda en este navegador.
+  useEffect(() => {
+    const g = Number(localStorage.getItem('alcanceAcometida'));
+    if (g >= 30 && g <= 2000) setAlcanceEstado(g);
+  }, []);
+  const setAlcance = (v) => {
+    setAlcanceEstado(v);
+    try {
+      localStorage.setItem('alcanceAcometida', String(v));
+    } catch {}
+  };
 
   const pendiente = useRef(null); // acción que viene en el enlace (?nap=… / ?colocar=…)
   const arrancoPorUrl = useRef(false);
@@ -376,17 +402,20 @@ export default function MapaPage() {
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     const nap = sp.get('nap');
+    const cli = sp.get('cliente');
     const colocar = sp.get('colocar');
-    if (!nap && !colocar) return;
+    if (!nap && !cli && !colocar) return;
     arrancoPorUrl.current = true;
-    const [tipo, id] = colocar ? colocar.split(':') : ['nap', nap];
-    pendiente.current = { modo: colocar ? 'colocar' : 'enfocar', tipo: tipo === 'nodo' ? 'nodo' : 'nap', id };
+    const [tipoUrl, id] = colocar ? colocar.split(':') : cli ? ['cliente', cli] : ['nap', nap];
+    const tipo = tipoUrl === 'nodo' || tipoUrl === 'cliente' ? tipoUrl : 'nap';
+    pendiente.current = { modo: colocar ? 'colocar' : 'enfocar', tipo, id };
     supabase
-      .from(tipo === 'nodo' ? 'nodos' : 'naps')
-      .select('ciudad')
+      .from(TABLA[tipo])
+      .select(tipo === 'cliente' ? 'ciudad, nombre' : 'ciudad')
       .eq('id', id)
       .maybeSingle()
       .then(({ data }) => {
+        if (data?.nombre) pendiente.current = { ...pendiente.current, nombre: data.nombre };
         if (data?.ciudad) setCiudad(data.ciudad);
         else setCiudad('todas');
       });
@@ -420,13 +449,19 @@ export default function MapaPage() {
     setNodos(listaNodos);
 
     const { data: filas } = await traerTodo(() => {
-      let q = supabase.from('nap_puertos').select('nap_id, naps!inner(ciudad)').order('id');
+      let q = supabase.from('nap_puertos').select('nap_id, puerto, naps!inner(ciudad)').order('id');
       if (filtrar) q = q.eq('naps.ciudad', ciudad);
       return q;
     });
     const cuenta = new Map();
-    for (const f of filas || []) cuenta.set(f.nap_id, (cuenta.get(f.nap_id) || 0) + 1);
+    const mapaOcupados = new Map();
+    for (const f of filas || []) {
+      cuenta.set(f.nap_id, (cuenta.get(f.nap_id) || 0) + 1);
+      if (!mapaOcupados.has(f.nap_id)) mapaOcupados.set(f.nap_id, new Set());
+      mapaOcupados.get(f.nap_id).add(f.puerto);
+    }
     setUsados(cuenta);
+    setOcupados(mapaOcupados);
 
     // Los cables no impiden usar el mapa si todavía no se creó su tabla.
     const rc = await traerTodo(() => {
@@ -435,20 +470,36 @@ export default function MapaPage() {
       return q;
     });
     setCables(rc.error ? [] : (rc.data || []).sort(ordenNatural));
+    const listaClientes = await cargarClientes(filtrar);
     setLoading(false);
 
     const acc = pendiente.current;
     if (acc) {
       pendiente.current = null;
-      const fila = (acc.tipo === 'nap' ? listaNaps : listaNodos).find((x) => x.id === acc.id);
-      if (fila) {
-        if (acc.modo === 'colocar') {
-          setColocando({ tipo: acc.tipo, id: fila.id, nombre: fila.nombre });
-        } else if (fila.lat != null) {
-          setEnfocar({ tipo: acc.tipo, id: fila.id });
+      if (acc.tipo === 'cliente') {
+        const fila = listaClientes.find((x) => x.id === acc.id);
+        if (acc.modo === 'colocar') setColocando({ tipo: 'cliente', id: acc.id, nombre: acc.nombre || fila?.nombre || 'el cliente' });
+        else if (fila) setEnfocar({ tipo: 'punto', lat: fila.lat, lng: fila.lng });
+      } else {
+        const fila = (acc.tipo === 'nap' ? listaNaps : listaNodos).find((x) => x.id === acc.id);
+        if (fila) {
+          if (acc.modo === 'colocar') setColocando({ tipo: acc.tipo, id: fila.id, nombre: fila.nombre });
+          else if (fila.lat != null) setEnfocar({ tipo: acc.tipo, id: fila.id });
         }
       }
     }
+  }
+
+  // Domicilios de clientes que ya tienen ubicación. No impide usar el mapa si todavía no existen las columnas.
+  async function cargarClientes(filtrar = ciudad !== 'todas') {
+    const r = await traerTodo(() => {
+      let q = supabase.from('clientes').select(COLUMNAS_CLIENTE).not('lat', 'is', null).order('id');
+      if (filtrar) q = q.eq('ciudad', ciudad);
+      return q;
+    });
+    const lista = r.error ? [] : r.data || [];
+    setClientesMapa(lista);
+    return lista;
   }
 
   useEffect(() => {
@@ -466,16 +517,28 @@ export default function MapaPage() {
   const cambiarLocal = (tipo, id, parche) => {
     const aplicar = (lista) => lista.map((x) => (x.id === id ? { ...x, ...parche } : x));
     if (tipo === 'nap') setNaps(aplicar);
+    else if (tipo === 'cliente') setClientesMapa(aplicar);
     else setNodos(aplicar);
   };
 
   async function colocarAqui(lat, lng) {
+    // Primero: se está marcando el lugar de una consulta de factibilidad.
+    if (marcandoFact) {
+      setFact({ lat, lng, nombre: '', clave: Date.now() });
+      setMarcandoFact(false);
+      return;
+    }
     if (!colocando) return;
     const c = colocando;
-    const { error } = await supabase.from(c.tipo === 'nap' ? 'naps' : 'nodos').update({ lat, lng }).eq('id', c.id);
+    const { error } = await supabase.from(TABLA[c.tipo]).update({ lat, lng }).eq('id', c.id);
     if (error) return setMsg('No se pudo guardar la ubicación: ' + mensajeError(error));
-    cambiarLocal(c.tipo, c.id, { lat, lng });
     setColocando(null);
+    if (c.tipo === 'cliente') {
+      await cargarClientes();
+      setEnfocar({ tipo: 'punto', lat, lng });
+      return setMsg(`✅ El domicilio de ${c.nombre} quedó ubicado. Si no es el punto exacto, pulsa 🔒 Posiciones fijas para desbloquear y arrástralo.`);
+    }
+    cambiarLocal(c.tipo, c.id, { lat, lng });
     setEnfocar({ tipo: c.tipo, id: c.id });
     setMsg(`✅ ${c.nombre} quedó ubicada en el mapa. Si no es el punto exacto, pulsa 🔒 Posiciones fijas para desbloquear y arrástrala.`);
   }
@@ -493,7 +556,7 @@ export default function MapaPage() {
   async function deshacerMovimiento() {
     const u = ultimoMovimiento;
     if (!u) return;
-    const { error } = await supabase.from(u.tipo === 'nap' ? 'naps' : 'nodos').update(u.antes).eq('id', u.id);
+    const { error } = await supabase.from(TABLA[u.tipo]).update(u.antes).eq('id', u.id);
     if (error) return setMsg('No se pudo deshacer: ' + mensajeError(error));
     cambiarLocal(u.tipo, u.id, u.antes);
     setUltimoMovimiento(null);
@@ -501,15 +564,16 @@ export default function MapaPage() {
   }
 
   async function moverPunto(tipo, id, lat, lng) {
-    const fila = (tipo === 'nap' ? naps : nodos).find((x) => x.id === id);
+    const fila = (tipo === 'nap' ? naps : tipo === 'cliente' ? clientesMapa : nodos).find((x) => x.id === id);
     // Un arrastre por error no se guarda: hay que confirmarlo.
     if (!window.confirm(`¿Mover ${fila?.nombre || 'este punto'} a la nueva posición?`)) {
       // Se redibuja desde los datos guardados, así el punto vuelve a su lugar.
       if (tipo === 'nap') setNaps((prev) => [...prev]);
+      else if (tipo === 'cliente') setClientesMapa((prev) => [...prev]);
       else setNodos((prev) => [...prev]);
       return;
     }
-    const { error } = await supabase.from(tipo === 'nap' ? 'naps' : 'nodos').update({ lat, lng }).eq('id', id);
+    const { error } = await supabase.from(TABLA[tipo]).update({ lat, lng }).eq('id', id);
     if (error) {
       setMsg('No se pudo guardar la nueva posición: ' + mensajeError(error));
       return cargar();
@@ -533,6 +597,27 @@ export default function MapaPage() {
     } else {
       setMsg(`✅ ${nodo.nombre} guardado.`);
     }
+  }
+
+  // Factibilidad del lugar elegido, con las NAP y cables que se ven en el mapa.
+  const resultadoFact = useMemo(
+    () => (fact ? calcularResultado(fact, { naps, ocupados, cables, alcance }) : null),
+    [fact, naps, ocupados, cables, alcance]
+  );
+  const factibilidadMapa = useMemo(
+    () => (fact && resultadoFact ? { lat: fact.lat, lng: fact.lng, alcance, clave: fact.clave, lineas: lineasDeResultado(resultadoFact) } : null),
+    [fact, resultadoFact, alcance]
+  );
+
+  async function guardarPuntoComoDomicilio(c) {
+    if (!fact) return;
+    const aviso = `¿Guardar este punto como domicilio de ${c.nombre}?${c.lat != null ? ' Ya tenía otra ubicación: se reemplazará.' : ''}`;
+    if (!window.confirm(aviso)) return;
+    const { error } = await supabase.from('clientes').update({ lat: fact.lat, lng: fact.lng }).eq('id', c.id);
+    setModalCliente(null);
+    if (error) return setMsg('No se pudo guardar el domicilio: ' + mensajeError(error));
+    await cargarClientes();
+    setMsg(`✅ Domicilio de ${c.nombre} guardado.`);
   }
 
   const etiquetas = useMemo(() => {
@@ -619,7 +704,7 @@ export default function MapaPage() {
         {esFija ? (
           <span className="text-sm text-brand-500">📍 Sucursal: {ciudad}</span>
         ) : (
-          <select className="input md:max-w-[200px]" value={ciudad} onChange={(e) => setCiudad(e.target.value)}>
+          <select className="input md:max-w-[200px]" value={ciudad} onChange={(e) => { setCiudad(e.target.value); elegir(e.target.value === 'todas' ? 'Todas' : e.target.value); }}>
             <option value="todas">Todas las ciudades</option>
             {SUCURSALES.map((c) => (
               <option key={c} value={c}>{c}</option>
@@ -642,6 +727,19 @@ export default function MapaPage() {
           <label className="text-sm flex items-center gap-2">
             <input type="checkbox" checked={mostrarCables} onChange={(e) => setMostrarCables(e.target.checked)} /> 〰️ Cables ({cables.length})
           </label>
+          <label className="text-sm flex items-center gap-2" title="Los domicilios se dibujan al acercar el mapa">
+            <input type="checkbox" checked={mostrarClientes} onChange={(e) => setMostrarClientes(e.target.checked)} /> 🏠 Domicilios ({clientesMapa.length})
+          </label>
+          <button
+            type="button"
+            className={verFact ? 'btn-primary' : 'btn-secondary'}
+            onClick={() => {
+              setVerFact((v) => !v);
+              setMarcandoFact(false);
+            }}
+          >
+            🎯 Factibilidad
+          </button>
           {isAdmin && (
             <>
               <button type="button" className="btn-primary" onClick={() => setModalNodo({ nodo: null })}>
@@ -652,6 +750,12 @@ export default function MapaPage() {
               </button>
               <button type="button" className="btn-secondary" onClick={() => setImportando(true)}>
                 📥 Importar KMZ
+              </button>
+              <button type="button" className="btn-secondary" onClick={() => setExportando(true)}>
+                📤 Exportar KMZ
+              </button>
+              <button type="button" className="btn-secondary" onClick={() => setModalCliente({ modo: 'ubicar' })} title="Elegir un cliente y marcar su domicilio en el mapa">
+                🏠 Ubicar cliente
               </button>
               <button
                 type="button"
@@ -711,6 +815,38 @@ export default function MapaPage() {
         </div>
       )}
 
+      {verFact && (
+        <PanelFactibilidad
+          ciudad={ciudad}
+          fact={fact}
+          setFact={setFact}
+          resultado={resultadoFact}
+          marcando={marcandoFact}
+          setMarcando={(v) => {
+            setMarcandoFact(v);
+            if (v) {
+              setColocando(null);
+              setDibujo(null);
+            }
+          }}
+          alcance={alcance}
+          setAlcance={setAlcance}
+          onVerNap={(nap) => setEnfocar({ tipo: 'nap', id: nap.id })}
+          onGuardarDomicilio={isAdmin ? () => setModalCliente({ modo: 'guardarPunto' }) : null}
+          onCerrar={() => {
+            setVerFact(false);
+            setMarcandoFact(false);
+          }}
+        />
+      )}
+
+      {marcandoFact && (
+        <div className="card p-3 mb-3 flex flex-wrap items-center justify-between gap-2" style={{ background: '#E6EEFB', border: '2px solid #1565C0' }}>
+          <span className="text-sm font-semibold">📌 Toca el mapa en el lugar que quieres evaluar</span>
+          <button type="button" className="btn-secondary" onClick={() => setMarcandoFact(false)}>Cancelar</button>
+        </div>
+      )}
+
       {dibujo && (
         <div className="card p-3 mb-3 flex flex-wrap items-center justify-between gap-2" style={{ background: '#FFF1DD', border: '2px solid #F28A1B' }}>
           <span className="text-sm font-semibold">
@@ -740,10 +876,13 @@ export default function MapaPage() {
               mostrarNaps={mostrarNaps}
               mostrarNodos={mostrarNodos}
               mostrarCables={mostrarCables}
+              clientes={clientesMapa}
+              mostrarClientes={mostrarClientes}
+              factibilidad={factibilidadMapa}
               ocultarCable={dibujo?.cableId || null}
               isAdmin={isAdmin}
               editarPosiciones={editarPosiciones}
-              colocando={!!colocando}
+              colocando={!!colocando || marcandoFact}
               dibujando={!!dibujo}
               borrador={dibujo?.puntos}
               enfocar={enfocar}
@@ -873,6 +1012,32 @@ export default function MapaPage() {
           onCerrar={() => setModalCable(null)}
           onGuardado={cableGuardado}
           onContinuar={continuarCable}
+        />
+      )}
+
+      {modalCliente && (
+        <BuscarCliente
+          ciudad={ciudad}
+          titulo={modalCliente.modo === 'ubicar' ? '🏠 Ubicar el domicilio de un cliente' : '🏠 Guardar este punto como domicilio'}
+          ayuda={modalCliente.modo === 'ubicar' ? 'Elige el cliente y luego toca el mapa donde vive.' : 'Elige el cliente al que pertenece el punto evaluado.'}
+          onCerrar={() => setModalCliente(null)}
+          onElegir={(c) => {
+            if (modalCliente.modo === 'guardarPunto') return guardarPuntoComoDomicilio(c);
+            setModalCliente(null);
+            setVerFact(false);
+            setMarcandoFact(false);
+            setDibujo(null);
+            setColocando({ tipo: 'cliente', id: c.id, nombre: c.nombre });
+            setMsg(`Toca el mapa donde vive ${c.nombre}.`);
+          }}
+        />
+      )}
+
+      {exportando && (
+        <ExportarRed
+          ciudad={ciudad}
+          datos={{ naps, usados, nodos, cables, clientes: clientesMapa, etiquetas }}
+          onCerrar={() => setExportando(false)}
         />
       )}
 

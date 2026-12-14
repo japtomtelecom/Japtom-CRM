@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { usePerfil } from './usePerfil';
 
 const CLAVE = 'sucursalActiva';
+const EVENTO = 'sucursal-activa-cambiada';
 
 export function useSucursalActiva() {
   const { sucursalFija, loading } = usePerfil();
@@ -23,13 +24,29 @@ export function useSucursalActiva() {
     setListo(true);
   }, [loading, sucursalFija]);
 
+  // Si otra parte de la pantalla (por ejemplo el encabezado) cambia la ciudad, esta se entera.
+  useEffect(() => {
+    if (sucursalFija) return;
+    const alCambiar = () => setActiva(sessionStorage.getItem(CLAVE) || null);
+    window.addEventListener(EVENTO, alCambiar);
+    return () => window.removeEventListener(EVENTO, alCambiar);
+  }, [sucursalFija]);
+
+  // Elegir la ciudad (o 'Todas') la recuerda en toda la sesión: así al ir a otra
+  // pantalla o volver atrás se mantiene la misma ciudad.
   const elegir = useCallback((ciudad) => {
-    if (typeof window !== 'undefined') sessionStorage.setItem(CLAVE, ciudad);
+    if (typeof window !== 'undefined') {
+      sessionStorage.setItem(CLAVE, ciudad);
+      window.dispatchEvent(new Event(EVENTO));
+    }
     setActiva(ciudad);
   }, []);
 
   const olvidar = useCallback(() => {
-    if (typeof window !== 'undefined') sessionStorage.removeItem(CLAVE);
+    if (typeof window !== 'undefined') {
+      sessionStorage.removeItem(CLAVE);
+      window.dispatchEvent(new Event(EVENTO));
+    }
     setActiva(null);
   }, []);
 

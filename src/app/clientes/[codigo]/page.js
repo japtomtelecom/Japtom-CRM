@@ -10,6 +10,7 @@ import { usaOltVsol } from '@/lib/sucursales';
 import { useServicioBloqueado } from '@/lib/useServicioBloqueado';
 import EstadoServicio from '@/components/EstadoServicio';
 import TarjetaNap from '@/components/TarjetaNap';
+import TarjetaDomicilio from '@/components/TarjetaDomicilio';
 import { llamarApiAdmin } from '@/lib/llamarApiAdmin';
 import { usePerfil } from '@/lib/usePerfil';
 import { useAuth } from '@/lib/useAuth';
@@ -2348,6 +2349,7 @@ export default function FichaClientePage() {
           )}
 
           {!editando && <TarjetaNap clienteId={cliente.id} isAdmin={isAdmin} />}
+          {!editando && <TarjetaDomicilio clienteId={cliente.id} isAdmin={isAdmin} />}
 
           <div className="card p-5">
             <h2 className="font-semibold text-brand-700 mb-3">Configuración OLT</h2>

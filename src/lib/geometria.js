@@ -76,3 +76,26 @@ export function simplificar(puntos, tolM = 1) {
   }
   return puntos.filter((_, i) => mantener[i]);
 }
+
+// Distancia en metros desde un punto [lat, lng] hasta el tramo de recorrido más cercano
+// de una línea (cable). Sirve para saber qué tan lejos pasa el cable más próximo.
+export function distanciaAPolilineaM(punto, puntos) {
+  if (!puntos || puntos.length === 0) return Infinity;
+  if (puntos.length === 1) return distanciaM(punto, puntos[0]);
+  const lat0 = rad(punto[0]);
+  const aXY = ([la, lo]) => [rad(lo - punto[1]) * Math.cos(lat0) * RADIO_TIERRA_M, rad(la - punto[0]) * RADIO_TIERRA_M];
+  let mejor = Infinity;
+  let [x1, y1] = aXY(puntos[0]);
+  for (let i = 1; i < puntos.length; i++) {
+    const [x2, y2] = aXY(puntos[i]);
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const largo2 = dx * dx + dy * dy;
+    // el punto consultado es el (0, 0) de esta proyección local
+    const t = largo2 === 0 ? 0 : Math.max(0, Math.min(1, (-x1 * dx - y1 * dy) / largo2));
+    mejor = Math.min(mejor, Math.hypot(x1 + t * dx, y1 + t * dy));
+    x1 = x2;
+    y1 = y2;
+  }
+  return mejor;
+}

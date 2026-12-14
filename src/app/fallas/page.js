@@ -6,6 +6,7 @@ import AppShell from '@/components/AppShell';
 import { supabase } from '@/lib/supabaseClient';
 import { useAuth } from '@/lib/useAuth';
 import { usePerfil } from '@/lib/usePerfil';
+import { useSucursalActiva } from '@/lib/useSucursalActiva';
 import { useServicioBloqueado } from '@/lib/useServicioBloqueado';
 import EstadoServicio from '@/components/EstadoServicio';
 import { generarBoletaFallaMasiva } from '@/lib/generarTicket';
@@ -317,12 +318,17 @@ function ModalEditarFechasMasiva({ ticket, onGuardar, onClose }) {
 
 export default function FallasPage() {
   const { isAdmin } = usePerfil();
+  const { sucursalActiva, elegir } = useSucursalActiva();
   const { bloqueados, marcar: marcarBloqueado } = useServicioBloqueado();
   const { user } = useAuth();
   const [tickets, setTickets] = useState([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const [ciudadFiltro, setCiudadFiltro] = useState('todas');
+
+  useEffect(() => {
+    if (sucursalActiva) setCiudadFiltro(sucursalActiva === 'Todas' ? 'todas' : sucursalActiva);
+  }, [sucursalActiva]);
   const [estadoFiltro, setEstadoFiltro] = useState('todos');
   const [tipoFiltro, setTipoFiltro] = useState('todos');
   const [clienteFiltro, setClienteFiltro] = useState('');
@@ -447,7 +453,7 @@ export default function FallasPage() {
       <div className="card p-4 mb-6 flex flex-wrap gap-4">
         <div>
           <label className="label">Ciudad</label>
-          <select className="input" value={ciudadFiltro} onChange={(e) => setCiudadFiltro(e.target.value)}>
+          <select className="input" value={ciudadFiltro} onChange={(e) => { setCiudadFiltro(e.target.value); elegir(e.target.value === 'todas' ? 'Todas' : e.target.value); }}>
             <option value="todas">Todas las ciudades</option>
             <option value="El Alto">El Alto</option>
             <option value="Tarija">Tarija</option>

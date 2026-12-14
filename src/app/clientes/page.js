@@ -113,7 +113,7 @@ function ModalMeses({ cliente, onClose }) {
 }
 
 export default function ClientesPage() {
-  const { sucursalActiva, esFija } = useSucursalActiva();
+  const { sucursalActiva, esFija, elegir } = useSucursalActiva();
   const [clientes, setClientes] = useState([]);
   const [busqueda, setBusqueda] = useState('');
   const [filtro, setFiltro] = useState('todos');
@@ -346,7 +346,7 @@ export default function ClientesPage() {
             📍 {ciudadFiltro}
           </span>
         ) : (
-          <select className="input md:max-w-[180px]" value={ciudadFiltro} onChange={(e) => setCiudadFiltro(e.target.value)}>
+          <select className="input md:max-w-[180px]" value={ciudadFiltro} onChange={(e) => { setCiudadFiltro(e.target.value); elegir(e.target.value === 'todas' ? 'Todas' : e.target.value); }}>
             <option value="todas">Todas las ciudades</option>
             <option value="El Alto">El Alto</option>
             <option value="Tarija">Tarija</option>
